@@ -140,6 +140,30 @@ public sealed class IncomingProcessor
             }
         }
 
+        // ...except files the user deliberately RESTORED from the Archived Files
+        // page. Restore moves the file into this folder and repoints its
+        // LocalBookFile row here. When sibling copies with the same filename stay
+        // archived (the usual duplicate case), the name guard used to treat the
+        // restored copy as a resurrection and DELETE it — destroying the very file
+        // the user asked to get back. A row pointing into the source folder marks
+        // a restore; those are processed normally.
+        var restoredPaths = new HashSet<string>(StringComparer.Ordinal);
+        {
+            // Coarse SQL prefix on the raw root (either separator style), then an
+            // exact normalised-prefix check in memory.
+            var rawRoot = sourcePath.TrimEnd('/', '\\');
+            var srcPrefix = rawRoot.Replace('\\', '/') + "/";
+            var rows = await _db.LocalBookFiles.AsNoTracking()
+                .Where(f => f.FullPath.StartsWith(rawRoot))
+                .Select(f => f.FullPath)
+                .ToListAsync(ct);
+            foreach (var p in rows)
+            {
+                var n = p.Replace('\\', '/');
+                if (n.StartsWith(srcPrefix, StringComparison.Ordinal)) restoredPaths.Add(n);
+            }
+        }
+
         // Build an in-memory matcher over the watchlist. The full OpenLibrary
         // catalog (millions of rows post-seed) is too big to preload — instead
         // we query it per unmatched file via LookupOpenLibraryAsync below.
@@ -461,7 +485,8 @@ public sealed class IncomingProcessor
                         // typically re-extracted from a .zip/.rar still sitting in
                         // the library; resurrecting it is the duplicate that "keeps
                         // coming back". Discard the incoming copy instead.
-                        if (archivedFileNames.Contains(Path.GetFileName(file)))
+                        if (archivedFileNames.Contains(Path.GetFileName(file))
+                            && !restoredPaths.Contains(file.Replace('\\', '/')))
                         {
                             skipped++;
                             try { DeleteAndWait(file); } catch { /* best-effort; row stays archived */ }

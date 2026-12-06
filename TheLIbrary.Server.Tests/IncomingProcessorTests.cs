@@ -210,6 +210,57 @@ public class IncomingProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_Files_A_Restored_Copy_Even_When_A_Same_Named_Copy_Stays_Archived()
+    {
+        // Two duplicate copies with the same filename were archived; the user
+        // restored ONE from the Archived Files page (its row now points into the
+        // incoming folder). The resurrection guard must not treat the restored
+        // copy as a re-import and delete it.
+        const string fileName = "Some Restored Book - Michael Todd.epub";
+        await using var db = CreateDb();
+        db.AppSettings.Add(new AppSetting { Key = AppSettingKeys.IncomingFolder, Value = "C:\\incoming" });
+        db.LibraryLocations.Add(new LibraryLocation
+        {
+            Id = 1, Path = "C:\\library", IsPrimary = true,
+            Enabled = true, Label = "Default", CreatedAt = DateTime.UtcNow
+        });
+        db.Authors.Add(new Author
+        {
+            Id = 1, Name = "Michael Todd", CalibreFolderName = "Michael Todd",
+            OpenLibraryKey = null, Status = AuthorStatus.Active
+        });
+        db.LocalBookFiles.AddRange(
+            new LocalBookFile
+            {
+                Id = 1, AuthorId = 1, AuthorFolder = "Michael Todd",
+                FullPath = $"C:\\library\\__archive\\Michael Todd\\{fileName}",
+                ModifiedAt = DateTime.UtcNow
+            },
+            new LocalBookFile
+            {
+                Id = 2, AuthorId = 1, AuthorFolder = "Michael Todd",
+                FullPath = $"C:\\incoming\\{fileName}",
+                ModifiedAt = DateTime.UtcNow
+            });
+        await db.SaveChangesAsync();
+
+        var fs = new FakeFileSystem();
+        fs.CreateDirectory("C:\\incoming");
+        fs.CreateDirectory("C:\\library");
+        fs.AddFile($"C:\\incoming\\{fileName}");
+
+        var sut = new IncomingProcessor(db, fs, NullLogger<IncomingProcessor>.Instance);
+        var result = await sut.ProcessAsync(CancellationToken.None);
+
+        Assert.Equal(0, result.Skipped);
+        Assert.Equal(1, result.Matched);
+        Assert.Contains(fs.ExistingFiles, f =>
+            f.Contains("library", StringComparison.OrdinalIgnoreCase)
+            && !f.Contains("__archive", StringComparison.OrdinalIgnoreCase)
+            && f.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ProcessAsync_Does_Not_Resurrect_A_File_The_User_Already_Archived()
     {
         // The "I archived this many times and it keeps coming back" loop: the

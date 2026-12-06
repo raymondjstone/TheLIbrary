@@ -160,11 +160,17 @@ public class ArchivedFilesController : ControllerBase
             catch (Exception ex) { return BadRequest(new { error = $"Cannot access incoming folder: {ex.Message}" }); }
         }
 
+        // Only ARCHIVED files may be restored. Without this filter any id —
+        // including a live library file — could be pulled out of the collection
+        // into the incoming folder.
+        var archiveLeaf = GetArchiveLeaf((await _db.AppSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == AppSettingKeys.DedupeArchiveFolder, ct))?.Value);
         var files = await _db.LocalBookFiles
             .Where(f => body.FileIds.Contains(f.Id))
+            .Where(ArchiveMatch(archiveLeaf))
             .ToListAsync(ct);
 
-        if (files.Count == 0) return NotFound(new { error = "No matching files found." });
+        if (files.Count == 0) return NotFound(new { error = "No matching archived files found." });
 
         var warnings = new List<string>();
         var restored = 0;

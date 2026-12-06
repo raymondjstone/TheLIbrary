@@ -709,6 +709,13 @@ duplicate-author dedupe — skips archived paths through a single shared rule
 quietly dragged back into a live author/series folder and reappearing on the
 Duplicates page every few days.
 
+**Restoring** (Archived Files → restore) only accepts files that are actually
+under the archive folder, and moves them to the incoming folder with their row
+repointed there. Incoming's resurrection guard (which discards an incoming file
+whose name matches an archived copy) exempts those restored rows, so restoring
+one of several same-named archived duplicates files it normally instead of
+deleting it.
+
 For that exclusion to work, the archive actions must store the moved row with a
 **forward-slash** path — the whole library lives on a Linux mount and every stored
 path is forward-slash, so the archive prefix/segment is matched on `/`. The archive
