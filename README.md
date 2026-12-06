@@ -235,7 +235,8 @@ The enforced gap sits just under the applicable ceiling so timing jitter can't
 tip a burst over the limit, and because everything shares the one limiter a
 long author-refresh sweep and an interactive search can't collectively exceed
 the rate. The client also retries `429` and `5xx` responses, honoring any
-`Retry-After` header.
+`Retry-After` header (capped at 2 minutes per wait, so one response can't park
+the single-worker job queue indefinitely).
 
 **Self-demotion on 429.** If OpenLibrary ever returns an HTTP 429
 (rate-limited) despite the pacing, the limiter immediately **demotes itself**
@@ -727,7 +728,10 @@ Finally, a scheduled **OpenLibrary metadata cache** job can backfill missing
 subjects and locally cache large cover images for existing works. Cached covers
 are written under `wwwroot/cached-covers/` and the corresponding `Book.CoverUrl`
 is pointed at that local file so the UI can keep rendering covers even when the
-remote OpenLibrary cover endpoint is slow or temporarily unavailable.
+remote OpenLibrary cover endpoint is slow or temporarily unavailable. A cover
+download that fails transiently (network error, timeout, 429/5xx) or can't be
+written to disk skips just that book and leaves it to be retried next run; only a
+definitive "no such cover" marks it as having none.
 
 ## Incoming pipeline
 

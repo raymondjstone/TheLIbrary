@@ -109,11 +109,32 @@ public sealed class OpenLibraryClient
 
     public async Task<byte[]?> DownloadCoverBytesAsync(int coverId, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://covers.openlibrary.org/b/id/{coverId}-L.jpg");
-        request.Headers.TryAddWithoutValidation("User-Agent", _settings.UserAgent);
-        using var resp = await _http.SendAsync(request, ct);
-        if (!resp.IsSuccessStatusCode) return null;
-        return await resp.Content.ReadAsByteArrayAsync(ct);
+        // null = "OpenLibrary has no such cover" (a definitive 4xx). Transient
+        // failures (network error, timeout, 429/5xx) throw the same
+        // OpenLibraryRequestFailedException the JSON calls do: callers catch it
+        // per-item and retry next run. Previously a network error escaped and
+        // aborted the whole metadata-cache batch (losing its unsaved updates),
+        // and a 5xx was recorded as "no cover" forever.
+        var url = $"https://covers.openlibrary.org/b/id/{coverId}-L.jpg";
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", _settings.UserAgent);
+            using var resp = await _http.SendAsync(request, ct);
+            if ((int)resp.StatusCode == 429 || (int)resp.StatusCode >= 500)
+                throw new OpenLibraryRequestFailedException(url,
+                    new HttpRequestException($"covers.openlibrary.org returned {(int)resp.StatusCode}"));
+            if (!resp.IsSuccessStatusCode) return null;
+            return await resp.Content.ReadAsByteArrayAsync(ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new OpenLibraryRequestFailedException(url, ex);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new OpenLibraryRequestFailedException(url, ex);
+        }
     }
 
     // Fetches the day's merge-authors changelog. Each entry has a surviving
@@ -163,6 +184,8 @@ public sealed class OpenLibraryClient
         }
     }
 
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromMinutes(2);
+
     private async Task<T?> GetJsonAsync<T>(string relativeUrl, CancellationToken ct)
     {
         const int maxAttempts = 5;
@@ -203,6 +226,9 @@ public sealed class OpenLibraryClient
                         {
                             var retryAfter = resp.Headers.RetryAfter?.Delta
                                              ?? TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt)));
+                            // Honour Retry-After, but never let one response park
+                            // the (single-worker) job queue for an unbounded time.
+                            if (retryAfter > MaxRetryAfter) retryAfter = MaxRetryAfter;
                             _log.LogWarning("OpenLibrary {Status} for {Url} — waiting {Delay}s (attempt {Attempt})",
                                 (int)resp.StatusCode, relativeUrl, retryAfter.TotalSeconds, attempt);
                             await Task.Delay(retryAfter, ct);

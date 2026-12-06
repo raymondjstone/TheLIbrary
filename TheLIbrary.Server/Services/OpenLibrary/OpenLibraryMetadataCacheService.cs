@@ -167,6 +167,12 @@ public sealed class OpenLibraryMetadataCacheService
             {
                 _log.LogWarning(ex, "Skipping metadata cache refresh for work {WorkKey}", book.OpenLibraryWorkKey);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Cover write failed (disk full, permissions) — skip this book,
+                // leave CoverUrl null so it's retried, keep the rest of the batch.
+                _log.LogWarning(ex, "Could not write cached cover for work {WorkKey}", book.OpenLibraryWorkKey);
+            }
         }
 
         await db.SaveChangesAsync(ct);
