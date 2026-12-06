@@ -307,6 +307,7 @@ public sealed class SyncService
 
         var flattenedFiles = 0;
         var flattenedFolders = 0;
+        var rewrites = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var qroot in quarantineRoots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
@@ -316,7 +317,7 @@ public sealed class SyncService
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var moved = UnknownQuarantine.FlattenFolderIntoRoot(qroot, sub);
+                    var moved = UnknownQuarantine.FlattenFolderIntoRoot(qroot, sub, rewrites);
                     flattenedFiles += moved;
                     flattenedFolders++;
                 }
@@ -330,6 +331,10 @@ public sealed class SyncService
             _log.LogInformation(
                 "Sync: flattened {Files} file(s) out of {Folders} quarantine subfolder(s) into the __unknown root",
                 flattenedFiles, flattenedFolders);
+        // Carry each moved file's scan / integrity / full-text rows to its new
+        // path; otherwise they're orphaned and the file is re-scanned (and
+        // re-sent to the LLM) as if new.
+        await QuarantinePathRewriter.ApplyAsync(db, rewrites, ct);
     }
 
     private bool MoveToUnknown(string locationPath, string folderName, string unknownRoot)

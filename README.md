@@ -986,6 +986,12 @@ folder tree can never be (re)created under `__unknown`:
 - **Changing the quarantine path** (Settings) flattens existing content into the
   new root rather than moving author folders across.
 
+Whenever these moves relocate a quarantined file (path change, the
+flatten-unknown job, the end-of-sync flatten), the path-keyed rows describing it
+— content scans (incl. LLM guesses), integrity checks and the full-text index —
+are rewritten to the new path (`QuarantinePathRewriter`) instead of being
+orphaned, pruned and re-done from scratch.
+
 **Self-healing invariant.** Because a folder in the quarantine must *never*
 persist — whatever creates it (an older build, a misrouted move, a manual drop)
 — **every sync run ends by flattening any folder found under a quarantine
@@ -1762,8 +1768,12 @@ Two ways to run it:
 Export your library from Goodreads (**My Books → Import/Export → Export
 Library**) and upload the CSV on the **Settings** page.
 
-The importer matches rows by normalized title + author against your tracked
-works, then:
+The importer reads the CSV as proper RFC 4180 records (multi-line quoted
+"My Review" / notes fields are fine) and matches rows by normalized title +
+author against your tracked works. When no same-titled work has a matching
+author, the row is only matched if that title is unique in the library;
+otherwise it is reported as unmatched rather than marking another author's
+book. Then it:
 
 - Sets **ReadStatus = Read** and **ReadAt** from the "Date Read" column for
   rows on the `read` shelf.

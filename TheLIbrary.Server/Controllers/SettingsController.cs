@@ -179,6 +179,10 @@ public class SettingsController : ControllerBase
             }
         }
 
+        // Content scans / integrity checks / full-text rows follow their files too,
+        // so moved untracked files keep their guesses instead of being re-scanned.
+        dbRowsUpdated += await Services.Sync.QuarantinePathRewriter.ApplyAsync(_db, pathRewrites, ct);
+
         var settingRow = await _db.AppSettings
             .FirstOrDefaultAsync(s => s.Key == AppSettingKeys.UnknownFolder, ct);
         if (settingRow is null)

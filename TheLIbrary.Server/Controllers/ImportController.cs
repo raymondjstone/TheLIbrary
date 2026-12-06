@@ -58,56 +58,10 @@ public class ImportController : ControllerBase
 
         // Load all books with their authors into memory for matching.
         var allBooks = await _db.Books.AsNoTracking()
-            .Select(b => new { b.Id, b.NormalizedTitle, AuthorNorm = b.Author.Name })
+            .Select(b => new GoodreadsCandidate(b.Id, b.NormalizedTitle, b.Author.Name))
             .ToListAsync(ct);
 
-        // Build lookup: normalized-title -> list of book ids
-        var byTitle = allBooks
-            .Where(b => !string.IsNullOrEmpty(b.NormalizedTitle))
-            .GroupBy(b => b.NormalizedTitle!)
-            .ToDictionary(g => g.Key, g => g.Select(b => b.Id).ToList());
-
-        int matched = 0, alreadyRead = 0, unmatched = 0;
-        var unmatchedTitles = new List<string>();
-        var toUpdate = new Dictionary<int, (ReadStatus Status, DateTime? ReadAt, bool Wanted)>();
-
-        foreach (var row in rows)
-        {
-            var normTitle = TitleNormalizer.Normalize(row.Title);
-            if (string.IsNullOrEmpty(normTitle)) continue;
-
-            if (!byTitle.TryGetValue(normTitle, out var candidateIds))
-            {
-                unmatched++;
-                unmatchedTitles.Add(row.Title);
-                continue;
-            }
-
-            // If multiple books share the same normalized title, pick the best
-            // match by also checking author (normalized). Fall back to first.
-            var normAuthor = TitleNormalizer.NormalizeAuthor(row.Author);
-            var allCandidates = allBooks.Where(b => candidateIds.Contains(b.Id)).ToList();
-            var best = allCandidates.FirstOrDefault(b =>
-                TitleNormalizer.NormalizeAuthor(b.AuthorNorm) == normAuthor)
-                ?? allCandidates[0];
-
-            var readStatus = row.Shelf switch
-            {
-                "read" => ReadStatus.Read,
-                "currently-reading" => ReadStatus.Reading,
-                _ => ReadStatus.Unread
-            };
-
-            if (toUpdate.TryGetValue(best.Id, out var existing) && existing.Status == ReadStatus.Read)
-            {
-                alreadyRead++;
-                continue;
-            }
-
-            var wanted = row.Shelf == "to-read";
-            toUpdate[best.Id] = (readStatus, row.DateRead, wanted);
-            matched++;
-        }
+        var (toUpdate, matched, alreadyRead, unmatched, unmatchedTitles) = MatchGoodreadsRows(rows, allBooks);
 
         // Batch update in chunks to avoid huge SQL statements.
         var readIds = toUpdate.Where(kv => kv.Value.Status == ReadStatus.Read).Select(kv => kv.Key).ToList();
@@ -792,6 +746,74 @@ public class ImportController : ControllerBase
     // Falls back to tab-separated columns when the line contains a tab character.
     // An ISBN — a tab-separated 4th column, or any ISBN-shaped token on the
     // line — is captured when present and used as the strongest match key.
+    internal sealed record GoodreadsCandidate(int Id, string? NormalizedTitle, string AuthorNorm);
+
+    // Pure matching step of the Goodreads import (no DB), so it can be tested.
+    internal static (Dictionary<int, (ReadStatus Status, DateTime? ReadAt, bool Wanted)> ToUpdate,
+        int Matched, int AlreadyRead, int Unmatched, List<string> UnmatchedTitles)
+        MatchGoodreadsRows(IReadOnlyList<GoodreadsRow> rows, IReadOnlyList<GoodreadsCandidate> allBooks)
+    {
+        // Build lookup: normalized-title -> candidate books. Holds the rows
+        // themselves (not ids): re-scanning all ~2M books per CSV row to turn
+        // ids back into rows made a large export crawl.
+        var byTitle = allBooks
+            .Where(b => !string.IsNullOrEmpty(b.NormalizedTitle))
+            .GroupBy(b => b.NormalizedTitle!)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        int matched = 0, alreadyRead = 0, unmatched = 0;
+        var unmatchedTitles = new List<string>();
+        var toUpdate = new Dictionary<int, (ReadStatus Status, DateTime? ReadAt, bool Wanted)>();
+
+        foreach (var row in rows)
+        {
+            var normTitle = TitleNormalizer.Normalize(row.Title);
+            if (string.IsNullOrEmpty(normTitle)) continue;
+
+            if (!byTitle.TryGetValue(normTitle, out var allCandidates))
+            {
+                unmatched++;
+                unmatchedTitles.Add(row.Title);
+                continue;
+            }
+
+            // Prefer the candidate whose author matches. Without an author match,
+            // accept the title only when it's unambiguous (one book in the
+            // library) — falling back to "the first book with that title" marked
+            // some OTHER author's same-titled work Read/Wanted.
+            var normAuthor = TitleNormalizer.NormalizeAuthor(row.Author);
+            var best = allCandidates.FirstOrDefault(b =>
+                TitleNormalizer.NormalizeAuthor(b.AuthorNorm) == normAuthor)
+                ?? (allCandidates.Count == 1 ? allCandidates[0] : null);
+            if (best is null)
+            {
+                unmatched++;
+                unmatchedTitles.Add($"{row.Title} — {row.Author}");
+                continue;
+            }
+
+            var readStatus = row.Shelf switch
+            {
+                "read" => ReadStatus.Read,
+                "currently-reading" => ReadStatus.Reading,
+                _ => ReadStatus.Unread
+            };
+
+            if (toUpdate.TryGetValue(best.Id, out var existing) && existing.Status == ReadStatus.Read)
+            {
+                alreadyRead++;
+                continue;
+            }
+
+            var wanted = row.Shelf == "to-read";
+            toUpdate[best.Id] = (readStatus, row.DateRead, wanted);
+            matched++;
+        }
+
+
+        return (toUpdate, matched, alreadyRead, unmatched, unmatchedTitles);
+    }
+
     private static List<PhysicalBookRow> ParsePhysicalBooksFile(string text)
     {
         var rows = new List<PhysicalBookRow>();
@@ -839,16 +861,19 @@ public class ImportController : ControllerBase
         return rows;
     }
 
-    private sealed record GoodreadsRow(
+    internal sealed record GoodreadsRow(
         string Title, string Author, string Shelf, DateTime? DateRead, int? Rating);
 
-    private static List<GoodreadsRow> ParseGoodreadsCsv(string csv)
+    internal static List<GoodreadsRow> ParseGoodreadsCsv(string csv)
     {
-        var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length < 2) return new();
+        // Records, not lines: Goodreads' "My Review" / "Private Notes" columns are
+        // quoted and routinely span several lines. Splitting on '\n' first cut
+        // those rows apart, shifting columns or dropping the book entirely.
+        var lines = SplitCsvRecords(csv).Where(r => r.Any(f => f.Length > 0)).ToList();
+        if (lines.Count < 2) return new();
 
-        // Parse header to find column indices robustly.
-        var header = SplitCsvLine(lines[0]);
+        // Parse header to find column indices robustly (tolerating a UTF-8 BOM).
+        var header = lines[0].Select(h => h.Trim().TrimStart('﻿')).ToArray();
         int Idx(string name) => Array.FindIndex(header, h => h.Equals(name, StringComparison.OrdinalIgnoreCase));
 
         var titleIdx = Idx("Title");
@@ -860,9 +885,9 @@ public class ImportController : ControllerBase
         if (titleIdx < 0 || authorIdx < 0) return new();
 
         var rows = new List<GoodreadsRow>();
-        for (var i = 1; i < lines.Length; i++)
+        for (var i = 1; i < lines.Count; i++)
         {
-            var cols = SplitCsvLine(lines[i]);
+            var cols = lines[i];
             if (cols.Length <= Math.Max(titleIdx, authorIdx)) continue;
 
             var title = cols[titleIdx].Trim('"', ' ');
@@ -871,7 +896,13 @@ public class ImportController : ControllerBase
             var dateStr = dateReadIdx >= 0 && dateReadIdx < cols.Length ? cols[dateReadIdx].Trim('"', ' ') : "";
             var ratingStr = ratingIdx >= 0 && ratingIdx < cols.Length ? cols[ratingIdx].Trim('"', ' ') : "";
 
-            DateTime? dateRead = DateTime.TryParse(dateStr, out var d) ? d : null;
+            // Goodreads writes "yyyy/MM/dd"; parse culture-invariantly so the
+            // server's culture can't decide whether 2023/05/06 is May or June.
+            DateTime? dateRead = DateTime.TryParseExact(dateStr, new[] { "yyyy/MM/dd", "yyyy-MM-dd" },
+                    System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)
+                || DateTime.TryParse(dateStr, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out d)
+                ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
             int? rating = int.TryParse(ratingStr, out var r) ? r : null;
 
             if (!string.IsNullOrWhiteSpace(title))
@@ -881,32 +912,40 @@ public class ImportController : ControllerBase
         return rows;
     }
 
-    // Minimal CSV line splitter that handles quoted fields (including commas inside quotes).
-    private static string[] SplitCsvLine(string line)
+    // RFC 4180 record reader: quoted fields may contain commas, doubled quotes
+    // AND line breaks; records end on LF or CRLF.
+    internal static IEnumerable<string[]> SplitCsvRecords(string text)
     {
         var fields = new List<string>();
         var sb = new StringBuilder();
         bool inQuotes = false;
-
-        for (var i = 0; i < line.Length; i++)
+        for (var i = 0; i < text.Length; i++)
         {
-            var c = line[i];
-            if (c == '"')
+            var c = text[i];
+            if (inQuotes)
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
-                { sb.Append('"'); i++; }
-                else
-                    inQuotes = !inQuotes;
+                if (c == '"')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '"') { sb.Append('"'); i++; }
+                    else inQuotes = false;
+                }
+                else sb.Append(c);
             }
-            else if (c == ',' && !inQuotes)
+            else if (c == '"') inQuotes = true;
+            else if (c == ',') { fields.Add(sb.ToString()); sb.Clear(); }
+            else if (c == '\r' || c == '\n')
             {
-                fields.Add(sb.ToString());
-                sb.Clear();
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                fields.Add(sb.ToString()); sb.Clear();
+                yield return fields.ToArray();
+                fields.Clear();
             }
-            else
-                sb.Append(c);
+            else sb.Append(c);
         }
-        fields.Add(sb.ToString());
-        return fields.ToArray();
+        if (sb.Length > 0 || fields.Count > 0)
+        {
+            fields.Add(sb.ToString());
+            yield return fields.ToArray();
+        }
     }
 }

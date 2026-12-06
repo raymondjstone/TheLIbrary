@@ -114,6 +114,7 @@ public sealed class UnknownFolderFlattenerService
             }
             if (dbRowsUpdated > 0)
                 await db.SaveChangesAsync(ct);
+            dbRowsUpdated += await QuarantinePathRewriter.ApplyAsync(db, pathRewrites, ct);
         }
 
         var summary = new UnknownFolderFlattenSummary(
