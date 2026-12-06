@@ -182,7 +182,26 @@ if (!disableHangfire)
     builder.Services.AddSingleton<ScheduleService>();
 }
 
+// Compress API/feed responses. JSON is highly repetitive (the same property
+// names on every row): the largest author page is ~37 MB raw and was being sent
+// uncompressed. "Fastest" keeps the CPU cost low on the NAS. EnableForHttps is
+// safe here — single-user app with no secrets/CSRF tokens echoed in responses.
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProvider>();
+    o.Providers.Add<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProvider>();
+    o.MimeTypes = Microsoft.AspNetCore.ResponseCompression.ResponseCompressionDefaults.MimeTypes
+        .Concat(["application/atom+xml", "application/rss+xml", "application/problem+json"]);
+});
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.BrotliCompressionProviderOptions>(
+    o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+builder.Services.Configure<Microsoft.AspNetCore.ResponseCompression.GzipCompressionProviderOptions>(
+    o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+
 var app = builder.Build();
+
+app.UseResponseCompression();
 
 // Apply migrations automatically at startup, then seed a default library
 // location from Calibre:Root if no locations have been configured yet.

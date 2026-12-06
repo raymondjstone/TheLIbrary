@@ -15,6 +15,26 @@ namespace TheLibrary.Server.Tests;
 public class AuditFixesIntegrationTests
 {
     [Fact]
+    public async Task Api_Json_Is_Compressed_When_Client_Accepts_Gzip()
+    {
+        using var factory = new LibraryApiFactory();
+        await SeedAsync(factory, db =>
+        {
+            db.Authors.Add(new Author { Id = 1, Name = "Author A", Status = AuthorStatus.Active });
+            for (var i = 0; i < 50; i++)
+                db.Books.Add(new Book { Id = 100 + i, AuthorId = 1, OpenLibraryWorkKey = $"OL{i}W", Title = $"Work {i}", NormalizedTitle = $"work {i}" });
+        });
+
+        using var client = factory.CreateClient();
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/authors/1");
+        req.Headers.AcceptEncoding.ParseAdd("gzip");
+        var response = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("gzip", response.Content.Headers.ContentEncoding);
+    }
+
+    [Fact]
     public async Task Opds_AuthorFeed_Returns_Atom_Not_500()
     {
         using var factory = new LibraryApiFactory();

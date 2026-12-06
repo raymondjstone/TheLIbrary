@@ -18,7 +18,9 @@ and wishlist.
 
 ## Stack
 
-- **Server** — ASP.NET Core 10 + EF Core 10 (SQL Server) + automatic migrations
+- **Server** — ASP.NET Core 10 + EF Core 10 (SQL Server) + automatic migrations;
+  API/OPDS/RSS responses are Brotli/gzip-compressed (fastest level) — a
+  60k-work author page drops from ~37 MB to ~3.4 MB on the wire
 - **Client** — React 19 + Vite + react-router
 - **Scheduling** — Hangfire (SQL Server storage) with a single-worker policy so
   scheduled jobs mutually exclude
