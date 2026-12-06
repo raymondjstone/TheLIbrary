@@ -503,8 +503,14 @@ public class BooksController : ControllerBase
     [HttpGet("wanted")]
     public async Task<IReadOnlyList<WantedAuthorGroup>> GetWanted(CancellationToken ct)
     {
+        // The Wanted page is a shopping list: once a book is owned (file on disk,
+        // manually owned, or another edition) or suppressed it no longer belongs
+        // there. Wanted isn't cleared on acquisition, so filter here — prod had
+        // ~800 owned/suppressed books cluttering the list. Matches the stats
+        // page's WantedBooks count, which already excluded owned books.
         var rows = await _db.Books.AsNoTracking()
-            .Where(b => b.Wanted)
+            .Where(b => b.Wanted && !b.Suppressed)
+            .Where(BookOwnership.NotOwned)
             .OrderBy(b => b.Author!.Name)
             .ThenBy(b => b.Series!.Name)
             .ThenBy(b => b.SeriesPosition)
@@ -560,27 +566,42 @@ public class BooksController : ControllerBase
     [HttpGet("series")]
     public async Task<IReadOnlyList<SeriesEntry>> AllSeries(CancellationToken ct)
     {
-        var series = await _db.Series
-            .Include(s => s.PrimaryAuthor)
-            .Include(s => s.Books).ThenInclude(b => b.Author)
-            .Include(s => s.Books).ThenInclude(b => b.LocalFiles)
+        // Two flat projections instead of Include(Books.Author)+Include(Books.LocalFiles):
+        // the includes tracked full Book/Author/LocalBookFile entities (every
+        // file row of every series book) just to compute an Owned flag — ~18s
+        // on prod. Ownership is now an EXISTS evaluated in SQL.
+        var series = await _db.Series.AsNoTracking()
             .OrderBy(s => s.Name)
+            .Select(s => new
+            {
+                s.Id, s.Name, s.PrimaryAuthorId,
+                PrimaryAuthorName = s.PrimaryAuthor != null ? s.PrimaryAuthor.Name : null,
+                s.ParentSeriesId, s.PositionInParent,
+            })
             .ToListAsync(ct);
 
-        // Resolve parent names from the already-loaded list to avoid a self-referential Include
-        // combining with multi-collection includes (Books.Author + Books.LocalFiles).
+        var booksBySeries = (await _db.Books.AsNoTracking()
+            .Where(b => b.SeriesId != null)
+            .Select(b => new
+            {
+                SeriesId = b.SeriesId!.Value,
+                Row = new SeriesBookRow(
+                    b.Id, b.Title, b.SeriesPosition, b.FirstPublishYear, b.CoverId,
+                    b.OpenLibraryWorkKey, b.AuthorId, b.Author.Name,
+                    b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any(), b.ReadStatus.ToString()),
+            })
+            .ToListAsync(ct))
+            .ToLookup(x => x.SeriesId, x => x.Row);
+
+        // Resolve parent names from the already-loaded list.
         var nameById = series.ToDictionary(s => s.Id, s => s.Name);
 
         return series.Select(s =>
         {
-            var books = s.Books
+            var books = booksBySeries[s.Id]
                 .OrderBy(b => TryParsePos(b.SeriesPosition))
                 .ThenBy(b => b.FirstPublishYear ?? int.MaxValue)
                 .ThenBy(b => b.Title, StringComparer.OrdinalIgnoreCase)
-                .Select(b => new SeriesBookRow(
-                    b.Id, b.Title, b.SeriesPosition, b.FirstPublishYear, b.CoverId,
-                    b.OpenLibraryWorkKey, b.AuthorId, b.Author.Name,
-                    b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any(), b.ReadStatus.ToString()))
                 .ToList();
 
             // Calculate gaps: look for numeric representation positions in books, detect missing integers in the owned sequence.
@@ -624,7 +645,7 @@ public class BooksController : ControllerBase
 
             var parentName = s.ParentSeriesId.HasValue
                 && nameById.TryGetValue(s.ParentSeriesId.Value, out var pn) ? pn : null;
-            return new SeriesEntry(s.Id, s.Name, s.PrimaryAuthorId, s.PrimaryAuthor?.Name,
+            return new SeriesEntry(s.Id, s.Name, s.PrimaryAuthorId, s.PrimaryAuthorName,
                 s.ParentSeriesId, parentName, s.PositionInParent,
                 books.Count, books.Count(b => b.Owned), books,
                 gapsInSequence, gapsDescription);

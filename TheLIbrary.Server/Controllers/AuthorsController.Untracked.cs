@@ -264,7 +264,7 @@ public partial class AuthorsController
                     return StatusCode(500, new { error = "Conversion produced no output." });
                 var bytes = await System.IO.File.ReadAllBytesAsync(convertedPath, ct);
                 try { System.IO.File.Delete(convertedPath); } catch { /* best effort */ }
-                Response.Headers["Content-Disposition"] = $"inline; filename=\"{Path.GetFileNameWithoutExtension(sourcePath)}.epub\"";
+                TheLibrary.Server.Infrastructure.InlineDisposition.Set(Response, $"{Path.GetFileNameWithoutExtension(sourcePath)}.epub");
                 return File(bytes, "application/epub+zip");
             }
             catch (Exception ex)
@@ -294,8 +294,7 @@ public partial class AuthorsController
         if (!string.Equals(ext, fmt, StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { error = $"File extension '.{ext}' does not match requested format '.{fmt}'" });
 
-        var safeName = Path.GetFileName(sourcePath).Replace("\"", "");
-        Response.Headers["Content-Disposition"] = $"inline; filename=\"{safeName}\"";
+        TheLibrary.Server.Infrastructure.InlineDisposition.Set(Response, Path.GetFileName(sourcePath));
         return PhysicalFile(sourcePath, contentType ?? "application/octet-stream", enableRangeProcessing: true);
     }
 

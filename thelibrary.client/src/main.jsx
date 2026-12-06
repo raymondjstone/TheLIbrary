@@ -5,7 +5,7 @@ import './index.css'
 import Layout from './Layout.jsx'
 import Home from './pages/Home.jsx'
 import Authors from './pages/Authors.jsx'
-import AuthorDetail from './pages/AuthorDetail.jsx'
+import { AuthorDetailRoute } from './pages/AuthorDetail.jsx'
 import RecentReleases from './pages/RecentReleases.jsx'
 import AllRecentReleases from './pages/AllRecentReleases.jsx'
 import MissingWorks from './pages/MissingWorks.jsx'
@@ -44,7 +44,7 @@ createRoot(document.getElementById('root')).render(
                 <Route path="/" element={<Layout />}>
                     <Route index element={<Home />} />
                     <Route path="authors" element={<Authors />} />
-                    <Route path="authors/:id" element={<AuthorDetail />} />
+                    <Route path="authors/:id" element={<AuthorDetailRoute />} />
                     <Route path="recent-releases" element={<RecentReleases />} />
                     <Route path="all-releases" element={<AllRecentReleases />} />
                     <Route path="missing" element={<MissingWorks />} />

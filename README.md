@@ -58,7 +58,7 @@ and wishlist.
 | Recent Releases | `/recent-releases` | New works from starred authors (last 5 years). Series books show the **series name and number**. Suppressed **and foreign** books are excluded — flagging **any edition** of a title hides the whole title, so a duplicate edition can't leak it back. De-duplication resolves a book's author to its **canonical** (following any author link), so a title catalogued under two **linked** records of the same person (e.g. two "Terry Brooks") collapses to one row |
 | All Releases | `/all-releases` | New works from all tracked authors. The year filter defaults to the **current year only** (clear either year box to widen the range). Series books show the **series name and number**. Suppressed **and foreign** books are excluded — flagging **any edition** of a title hides the whole title, so a duplicate edition can't leak it back |
 | Missing Works | `/missing` | Unowned books from starred authors — bulk-own, wanted flag, genre filter, year range filter, CSV export, per-book file-candidate matching panel (fuzzy-matched from author unmatched files + unknown folder) |
-| Wanted | `/wanted` | Wanted books grouped by author — per-book selection, author-level select-all, bulk remove from wanted, NZB search links, author priority stars, and (when download automation is configured) a **Grab** button that searches the indexer and sends the best NZB to SABnzbd |
+| Wanted | `/wanted` | Wanted books you **don't own yet** grouped by author (books acquired since being wanted, or suppressed, drop off the list automatically) — per-book selection, author-level select-all, bulk remove from wanted, NZB search links, author priority stars, and (when download automation is configured) a **Grab** button that searches the indexer and sends the best NZB to SABnzbd |
 | Physical Only | `/physical-only` | Books marked **physically owned** (print copy) that have no ebook file here and are **not** flagged "got in a different edition" — i.e. works you hold on paper but might still want digitally. Grouped by author. Backed by `GET /api/books/physical-only` |
 | Activity | `/activity` | Read-only audit trail of consequential actions — files archived / deleted / auto-archived, **manual books added** (`manual-add`), and **manual books promoted** to their real OpenLibrary work (`promote-manual`, by the author-refresh or promote-manual-books job), plus **manual authors added** (`manual-author-add`) and **promoted** (`promote-manual-author`) — what changed, when, and what triggered it (`user` vs a job). Each row carries the book/author title and details. Backed by `GET /api/activity` and the `ActivityLog` table |
 | Health | `/health` | Operational view: backlogs (unmatched files, untracked scans, `__unknown` files, and **untracked-not-yet-LLM-parsed** — the `llm-identify` job's remaining candidates), the LLM job's daily calls-left and (when provider **admin keys** are set in Settings) the real **$ spend over the last 30 days** per provider — spend, not remaining balance, since the providers don't expose a credit balance via the API; authors by status and **by creation source** (provenance), authors created over the last 14 days, the count `prune-authors` would remove, and current job state |
@@ -66,7 +66,7 @@ and wishlist.
 | Recommendations | `/recommendations` | "Authors you might want to watch" — un-starred authors already in your catalogue ranked by how well their genres overlap the books you own, plus co-authors on series you own; one-click **★ Watch** promotes one onto the watchlist, or **✕ Not interested** dismisses one for good so it's never suggested again — a dismissed author shows an **Undo** banner on its author-detail page so the rejection is reversible. Backed by `GET /api/recommendations` (local data only, no OpenLibrary calls); reject/un-reject via `POST`/`DELETE /api/recommendations/{id}/reject` |
 | Series | `/series` | Hierarchical series tree with owned/total progress bars; create new series; inline edit of name, primary author, additional authors, parent series, and reading order position; deep-linkable via `?q=SeriesName` |
 | Series Completion | `/series-completion` | Series ranked by how close to complete you are (most-complete-but-unfinished first), each with an owned/total bar and a one-click **"Want N missing"** button that marks every not-owned volume in the series as Wanted. Optional "hide complete series" filter |
-| Collections | `/collections` | User-defined shelves (e.g. "To read 2026", "Favorites") that cut across authors/series — create / rename / delete, view a shelf's books. Books are added from the **shelf** button on any book row (author detail). Also shows **auto genre tags** derived from OpenLibrary subjects; clicking one opens `/genre/:genre`, a browse-by-genre book list (owned / missing filter) |
+| Collections | `/collections` | User-defined shelves (e.g. "To read 2026", "Favorites") that cut across authors/series — create / rename / delete, view a shelf's books. Books are added from the **shelf** button on any book row (author detail). Also shows **auto genre tags** derived from OpenLibrary subjects; clicking one opens `/genre/:genre`, a browse-by-genre book list (owned / missing filter; matches the whole tag, so "Fiction" does not pull in "Science fiction"). Genre tag counts are cached for 10 minutes |
 | Stats | `/stats` | KPI cards, books-read-by-year chart, top genres, per-author coverage, file-format breakdown chart, files-acquired-by-month chart, plus **reading insights** (books read in the last 12 months, pace/month, owned-but-unread backlog, and years-to-clear-backlog at current pace) |
 | Duplicates | `/duplicates` | Books matched to more than one **real** local copy (a file, or a folder that actually holds an ebook — empty/stale title-folder rows are not counted). Each copy shows its integrity status (✓ ok / ✗ damaged / ? unchecked) and the **keeper is never a damaged copy** when a healthy one exists. Each copy also has an **Unlink** action (no confirm dialog) to detach a wrongly-matched file from the book (undo a false match) — the file stays on disk under its author, is marked `ManuallyUnmatched` so the classic sync matcher won't re-link it, and the exact (file, book) pair is **permanently blocked** (`BlockedBookLink` / `LinkBlocklist`) so *no* automated matching path or apply flow can ever re-add that specific wrong match either (`POST /api/books/files/{id}/unlink`) — see [Blocked book links](#blocked-book-links). A per-group **Unlink all** button (confirm dialog) covers the case where the *whole* group — keeper included, not just the extras — is a wrong match: one click detaches and blocks every copy in the group, reusing the same bulk `POST /api/books/duplicates/actions` endpoint as **Archive extras** / **Delete extras** (`action: "unlink"`) |
 | Damaged | `/damaged` | Ebook files the integrity job couldn't open/convert, or that have fewer than 20 pages — **grouped by book**, with NZB replacement-search links, per-book "add to Wanted" + "archive all bad copies", per-file preview/mark-OK/recheck/remove/restore-from-archive, an on-demand **Check now**, a **★ Starred authors only** filter (starred authors are flagged with a ★ on each group), and a **backlog gauge** ("⏳ N still to check") showing how many files still await an integrity check (raise *Max files per run* on Settings to clear it faster). See [Book integrity check](#book-integrity-check) |
@@ -75,7 +75,7 @@ and wishlist.
 | Untracked | `/untracked` | Unclaimed library folders and `__unknown` bucket — folders AND loose book files sitting directly at the quarantine root (with one-click "Try matching all" against the current watchlist). Both lists default to **newest-first** (by folder/file modified time) so a file just moved into `__unknown` by the incoming job surfaces at the top instead of being buried alphabetically; the **Order** dropdown also offers oldest / name / item-count sorts. Each unclaimed folder shows an **integrity tally** (✓ ok / ⚠ damaged / ◌ unchecked) across its files, and an **Integrity** filter narrows the list to OK / Damaged / Unchecked (which then hides the `__unknown` items, since loose quarantine files have no integrity record). The browse pane drills into a folder, previews EPUB/PDF/TXT files in-place, matches a single file to an OpenLibrary work, and deletes files/folders (disk + DB) — and stays open after matching when other files remain; loose files get Preview / Match to book / Return to Incoming / Delete. Each unclaimed folder also has **Map to Unknown Author** — files everything in it under the catch-all "Unknown Author" (created on demand; kept out of OpenLibrary refresh) so it leaves the unclaimed list, while still allowing the books to be matched on OpenLibrary later |
 | Unmatched physical | `/physical-unmatched` | Editable list of physical-books-import rows that couldn't be matched; "Re-run matching" re-tries the whole list against the current library |
 | Sync | `/sync` | Live sync dashboard with phase tracking and progress, plus a **Background jobs** panel with a **run-now** button and live status for **every** job, **grouped by category** |
-| Schedules | `/schedules` | Cron expressions and enabled/disabled flags for **every** background job, **grouped by category**; a collapsible **"What this job does"** explainer and a per-job last-N-run history panel. Both the Schedules and Sync pages render the same jobs from one shared catalog (`src/jobCatalog.js`) so they can't drift apart |
+| Schedules | `/schedules` | Cron expressions and enabled/disabled flags for **every** background job, **grouped by category**; a collapsible **"What this job does"** explainer and a per-job last-N-run history panel (durations shown as `47s` / `12m 34s` / `1h 06m`). Both the Schedules and Sync pages render the same jobs from one shared catalog (`src/jobCatalog.js`) so they can't drift apart |
 | Settings | `/settings` | Library locations, incoming folder, custom quarantine (`__unknown`) folder override, Pushover credentials (+ "Send test"), ignored folders, title blacklist, author blacklist, NZB sites, reMarkable pairing, book integrity check (max files per run + replacement formats), **Background job run limits** (per-run caps for promote-manual-books, resolve-works, resolve-isbns, retry-isbn-misses, assign-authors, auto-replace-damaged, prune-authors — each defaults to the job's built-in cap), Goodreads + physical-books import |
 
 ## How it works
@@ -93,6 +93,9 @@ author from the UI and add them — the sync then does the rest.
    `Subjects` column is `NULL` (never checked) is updated from the OL response.
    An empty string `""` is written when OL has no subjects for that work, acting
    as a sentinel so the book is not re-checked on future syncs.
+   Likewise, an existing book with no `CoverId` picks one up as soon as OL
+   lists a cover for the work, so covers added after the first import arrive on
+   the next refresh.
 3. **Exclude** authors that have no English works, or whose works were all
    first published before 1930. Starred authors are always kept Active regardless
    of date or language criteria. **An author whose ebook files are already on
@@ -102,7 +105,11 @@ author from the UI and add them — the sync then does the rest.
    manual bulk **Excluded** action (authors with files are skipped) and, in
    reverse, the folder reconciliation: when a folder on disk maps to an excluded
    or blacklisted author it is **un-excluded / un-blacklisted and kept**, not
-   quarantined.
+   quarantined. Because that match is by folder name, each sync also heals by
+   **file ownership**: any Excluded author that real (non-archived, non
+   folder-pointer) `LocalBookFile` rows are linked to is set back to Active, even
+   when their name doesn't normalise to the folder (`Paula M Block` in
+   `/Paula M. Block/`).
 4. **Fetch author bio** — on the first refresh after an OL key is resolved, the
    author's bio is pulled from `/authors/{key}.json` and stored. Displayed on
    the author detail page.
@@ -1835,7 +1842,7 @@ Moon+ Reader, and other OPDS-capable clients).
 | Feed | URL |
 |------|-----|
 | Root navigation | `/opds/catalog.xml` |
-| All authors | `/opds/authors.xml` |
+| All authors | `/opds/authors.xml` (paged, 100 per page via `?page=N` with `next`/`previous` links; authors with no works omitted) |
 | Author's works | `/opds/authors/{id}.xml` |
 | Missing works | `/opds/missing.xml` |
 | Recent releases | `/opds/recent.xml` |
@@ -1847,6 +1854,9 @@ a web-accessible URL.
 
 ### RSS feed of new releases
 
+OPDS and RSS output strips XML-illegal control characters (some OpenLibrary
+titles/subjects carry U+0001–U+001F) so one bad record can't break a feed.
+
 For plain feed readers (and automation like IFTTT/n8n), there's also an **RSS
 2.0** feed of new releases that any reader understands:
 
@@ -1856,7 +1866,8 @@ For plain feed readers (and automation like IFTTT/n8n), there's also an **RSS
 | New releases (all tracked authors) | `/rss/recent.xml?all=true` |
 
 Items cover works first published in the last 5 years (deduped per author/title,
-newest first, up to 200), each linking to its OpenLibrary page. The Recent
+newest first, up to 200; suppressed and foreign works omitted; author in
+`dc:creator`), each linking to its OpenLibrary page. The Recent
 Releases page has a 🔖 **RSS** link in its header.
 
 ## Full-text search
@@ -1948,11 +1959,13 @@ list) returns the archive.
 
 **Restore** (also in the Backup section) uploads an archive back via
 `POST /api/backup/import` and **merges** it in by natural keys — authors by
-OpenLibrary key (or name), series by normalized name, books by work key — so it
+OpenLibrary key (or by name, but only when one side has no key: a backup author
+never overwrites a same-named author carrying a *different* OL key), series by normalized name, books by work key — so it
 works even after a full rebuild where the original row IDs are gone. Existing
 rows are updated in place and missing ones (manual books, books carrying user
 state) are created; **nothing is deleted**. The whole import runs in one
-execution-strategy transaction, so it's all-or-nothing.
+execution-strategy transaction, so it's all-or-nothing; a transient-failure
+retry starts from a cleared change tracker so rows aren't inserted twice.
 
 ## reMarkable sync
 
@@ -2444,6 +2457,11 @@ rather than falling through to the SPA's `index.html`. This is what keeps the
 client from ever trying to `JSON.parse` an HTML error page (the
 *"Unexpected token '<'"* class of bug).
 
+All `DateTime` values are serialized as **UTC with a trailing `Z`**
+(`UtcDateTimeJsonConverter`). Stored timestamps are UTC but EF/Hangfire read
+them back with an unspecified kind; without the `Z` the browser would treat them
+as local time and show them an hour out during BST.
+
 ### Authors
 
 | Method | Path | Purpose |
@@ -2607,7 +2625,7 @@ client from ever trying to `JSON.parse` an HTML error page (the
 | GET    | `/api/schedules` | List scheduled jobs and their cron/enabled state |
 | PUT    | `/api/schedules/{jobId}` | Update a job's cron expression or enabled flag |
 | POST   | `/api/schedules/{jobId}/run` | Trigger a job immediately (manualTrigger=true) |
-| GET    | `/api/schedules/{jobId}/history` | Recent succeeded/failed runs for a job (state, finish time, duration) |
+| GET    | `/api/schedules/{jobId}/history` | Recent succeeded/failed runs for a job (state, finish time, duration in seconds incl. queue wait — Hangfire reports milliseconds, converted server-side) |
 
 ### reMarkable
 
@@ -2630,10 +2648,10 @@ client from ever trying to `JSON.parse` an HTML error page (the
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET    | `/opds/catalog.xml` | Root navigation feed |
-| GET    | `/opds/authors.xml` | All active authors |
+| GET    | `/opds/authors.xml?page=N` | Active authors that have works, 100 per page (`next`/`previous` links) |
 | GET    | `/opds/authors/{id}.xml` | One author's works |
-| GET    | `/opds/missing.xml` | Unowned books from starred authors (up to 200) |
-| GET    | `/opds/recent.xml` | Recent releases from starred authors (up to 200) |
+| GET    | `/opds/missing.xml` | Unowned, non-suppressed, non-foreign books from starred authors (up to 200) |
+| GET    | `/opds/recent.xml` | Recent non-suppressed, non-foreign releases from starred authors (up to 200) |
 | GET    | `/rss/recent.xml` | RSS 2.0 feed of new releases (starred authors; `?all=true` for every tracked author) |
 
 The Hangfire dashboard is served at `/hangfire` (no auth — intended for a

@@ -391,7 +391,7 @@ export default function Untracked() {
     // root (no folder to browse into) — left pane stays empty, right pane
     // searches OpenLibrary for the filename stem.
 
-    const useOpenLibraryMatch = async (work, underUnknown = false) => {
+    const applyOpenLibraryMatch = async (work, underUnknown = false) => {
         if (!folderBrowser) return
         setMatchingPath(folderBrowser.selectedRelativePath || folderBrowser.currentPath || `${folderBrowser.bucket}:${folderBrowser.folder}`)
         const { bucket, folder, rootPath, currentPath, isFile } = folderBrowser
@@ -1088,7 +1088,7 @@ export default function Untracked() {
                                     resultText="Choose one OpenLibrary result below. Nothing is auto-used."
                                     actionLabel="Use selected OpenLibrary match"
                                     actionBusyLabel="Matching…"
-                                    onUse={(work) => useOpenLibraryMatch(work, matchUnderUnknown)} />
+                                    onUse={(work) => applyOpenLibraryMatch(work, matchUnderUnknown)} />
                                 {matchingPath && <p className="subtle" style={{ margin: 0 }}>Matching and moving…</p>}
                             </div>
                         </div>

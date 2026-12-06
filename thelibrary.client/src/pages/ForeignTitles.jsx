@@ -118,7 +118,10 @@ export default function ForeignTitles() {
         }
     }
 
-    const BookTable = ({ groups, caption, showConfirmAll }) => (
+    // A render helper, not a component: defined inside the page it was a new
+    // component type every render, so React tore down and rebuilt both tables
+    // (losing scroll/focus) on each busy-flag change.
+    const renderBookTable = ({ groups, caption, showConfirmAll }) => (
         <>
             <h3 style={{ marginTop: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 {caption}
@@ -244,8 +247,8 @@ export default function ForeignTitles() {
 
             {rows !== null && rows.length > 0 && (
                 <>
-                    <BookTable groups={unconfirmed} caption="Unconfirmed (auto-flagged)" showConfirmAll />
-                    <BookTable groups={confirmed}   caption="Confirmed foreign" />
+                    {renderBookTable({ groups: unconfirmed, caption: "Unconfirmed (auto-flagged)", showConfirmAll: true })}
+                    {renderBookTable({ groups: confirmed, caption: "Confirmed foreign" })}
                 </>
             )}
         </section>

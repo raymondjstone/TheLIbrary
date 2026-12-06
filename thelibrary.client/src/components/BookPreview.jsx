@@ -125,7 +125,7 @@ export default function BookPreview({ fileId, format, onClose, title, srcUrl }) 
                     {displayFormat === 'epub' && <EpubPane url={url} />}
                     {displayFormat === 'pdf'  && <PdfPane url={url} />}
                     {displayFormat === 'txt'  && <TxtPane url={url} />}
-                    {['cbz', 'cbr', 'zip', 'rar'].includes(displayFormat) && <CbzPane fileId={fileId} srcUrl={srcUrl} />}
+                    {['cbz', 'cbr', 'zip', 'rar'].includes(displayFormat) && <CbzPane fileId={fileId} />}
                     {!['epub', 'pdf', 'txt', 'cbz', 'cbr', 'zip', 'rar'].includes(displayFormat) && <UnsupportedPane format={f} />}
                 </div>
             </div>
@@ -324,7 +324,7 @@ function UnsupportedPane({ format }) {
     )
 }
 
-function CbzPane({ fileId, srcUrl }) {
+function CbzPane({ fileId }) {
     const [pages, setPages] = useState(null)
     const [pageIndex, setPageIndex] = useState(0)
     const [error, setError] = useState(null)

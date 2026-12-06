@@ -628,7 +628,7 @@ export default function AuthorDetail() {
     const [sameNameError, setSameNameError] = useState(null)
     // Id of the book deep-linked via /authors/:id#book-:bookId — its row stays
     // highlighted so it's obvious which item the link pointed at.
-    const [highlightId, setHighlightId] = useState(() => {
+    const [highlightId] = useState(() => {
         const h = window.location.hash
         return h.startsWith('#book-') ? Number(h.slice('#book-'.length)) : null
     })
@@ -1072,7 +1072,10 @@ export default function AuthorDetail() {
             const r = await fetch(`/api/books/${book.id}/convert-to-epub`, { method: 'POST' })
             const body = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(body.error || r.statusText)
-            await load()
+            // There is no `load` in this component — calling it threw a
+            // ReferenceError AFTER a successful conversion, so the user saw
+            // "Convert failed: load is not defined" and the new EPUB never showed.
+            await reloadAuthor()
         } catch (e) {
             alert(`Convert failed: ${e.message}`)
         } finally {
@@ -1161,12 +1164,11 @@ export default function AuthorDetail() {
     const sendUnmatchedToUnknown = (fileId, name) =>
         unmatchedAction(fileId, 'unknown', `Send "${name}" to the unknown folder? Use this when it's filed under the wrong author — it'll be re-evaluated with no author on the next sync.`, { path: '/to-unknown' })
 
-    const reloadAuthor = () => {
+    const reloadAuthor = () =>
         fetch(`/api/authors/${id}`)
             .then(r => r.ok ? r.json() : null)
             .then(d => { if (d) setData(d) })
             .catch(() => {})
-    }
 
     const deleteBook = async (book) => {
         if (!confirm(`Delete "${book.title}"? Any local files linked to it become unmatched.`)) return
@@ -2143,4 +2145,13 @@ export default function AuthorDetail() {
             )}
         </section>
     )
+}
+
+// Remount the author page per author. React Router otherwise REUSES the
+// component when only :id changes (pen-name / linked / similar-author links),
+// so per-author state leaked across: a "similar authors" selection made on
+// author A could be applied — linking and MOVING FILES — under author B.
+export function AuthorDetailRoute() {
+    const { id } = useParams()
+    return <AuthorDetail key={id} />
 }

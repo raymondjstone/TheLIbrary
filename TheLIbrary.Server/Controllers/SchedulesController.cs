@@ -83,10 +83,14 @@ public class SchedulesController : ControllerBase
                 // entry directly, so we match by method name heuristic.
                 var methodName = job.Job?.Method?.Name ?? "";
                 if (!JobIdMatchesMethod(jobId, methodName)) continue;
-                double? dur = job.TotalDuration;
+                // Hangfire reports TotalDuration (latency + performance) in
+                // MILLISECONDS. Treating it as seconds showed a 47s sync as a
+                // 13-hour run and back-dated its start time by the same amount.
+                double? dur = job.TotalDuration / 1000.0;
+                var finished = AsUtc(job.SucceededAt);
                 results.Add(new JobRunDto("Succeeded",
-                    job.SucceededAt?.AddSeconds(-(dur ?? 0)),
-                    job.SucceededAt,
+                    finished?.AddSeconds(-(dur ?? 0)),
+                    finished,
                     dur, null));
             }
             fetched += batch.Count;
@@ -102,7 +106,7 @@ public class SchedulesController : ControllerBase
             var methodName = job.Job?.Method?.Name ?? "";
             if (!JobIdMatchesMethod(jobId, methodName)) continue;
             failedResults.Add(new JobRunDto("Failed",
-                job.FailedAt, job.FailedAt, null, job.ExceptionMessage));
+                AsUtc(job.FailedAt), AsUtc(job.FailedAt), null, job.ExceptionMessage));
         }
 
         var all = results.Concat(failedResults)
@@ -111,6 +115,12 @@ public class SchedulesController : ControllerBase
             .ToList();
         return Ok(all);
     }
+
+    // Hangfire storage hands back UTC timestamps with Kind=Unspecified, which
+    // serialize without a 'Z' — the browser then reads them as LOCAL time (an
+    // hour out during BST). Stamp them as UTC so the offset is explicit.
+    private static DateTime? AsUtc(DateTime? t)
+        => t.HasValue ? DateTime.SpecifyKind(t.Value, DateTimeKind.Utc) : null;
 
     private static bool JobIdMatchesMethod(string jobId, string methodName)
     {

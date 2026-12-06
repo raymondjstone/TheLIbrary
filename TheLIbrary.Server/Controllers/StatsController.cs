@@ -21,7 +21,7 @@ public class StatsController : ControllerBase
 
         var readCount = await _db.Books.CountAsync(b => b.ReadStatus == ReadStatus.Read, ct);
         var readingCount = await _db.Books.CountAsync(b => b.ReadStatus == ReadStatus.Reading, ct);
-        var wantedCount = await _db.Books.CountAsync(b => b.Wanted && !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any(), ct);
+        var wantedCount = await _db.Books.CountAsync(b => b.Wanted && !b.Suppressed && !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any(), ct);
 
         var totalAuthors = await _db.Authors.CountAsync(ct);
         var activeAuthors = await _db.Authors.CountAsync(a => a.Status == AuthorStatus.Active, ct);
@@ -78,8 +78,11 @@ public class StatsController : ControllerBase
         var formatCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in formatRows)
         {
+            // Folder-pointer rows (classic layout) are directories whose names can
+            // contain a dot ("L. Sprague de Camp"), which GetExtension reports as a
+            // bogus "format". Real extensions are short and alphanumeric.
             var ext = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-            if (!string.IsNullOrEmpty(ext))
+            if (ext.Length is > 0 and <= 5 && ext.All(char.IsAsciiLetterOrDigit))
                 formatCounts[ext] = formatCounts.TryGetValue(ext, out var n) ? n + 1 : 1;
         }
         var formatBreakdown = formatCounts
@@ -88,14 +91,18 @@ public class StatsController : ControllerBase
             .ToList();
 
         // Acquisition rate: files added per calendar month over the last 24 months.
-        var cutoff = DateTime.UtcNow.AddMonths(-24);
+        // Upper bound drops files with bogus future timestamps (one on prod read
+        // as 2106), which otherwise plotted as a far-future month. Grouped in SQL
+        // rather than pulling every timestamp across.
+        var now = DateTime.UtcNow;
+        var cutoff = now.AddMonths(-24);
         var acquisitionRaw = await _db.LocalBookFiles.AsNoTracking()
-            .Where(f => f.ModifiedAt >= cutoff)
-            .Select(f => new { f.ModifiedAt })
+            .Where(f => f.ModifiedAt >= cutoff && f.ModifiedAt <= now)
+            .GroupBy(f => new { f.ModifiedAt.Year, f.ModifiedAt.Month })
+            .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
             .ToListAsync(ct);
         var acquisitionCounts = acquisitionRaw
-            .GroupBy(f => new { f.ModifiedAt.Year, f.ModifiedAt.Month })
-            .Select(g => new MonthCount($"{g.Key.Year}-{g.Key.Month:D2}", g.Count()))
+            .Select(g => new MonthCount($"{g.Year}-{g.Month:D2}", g.Count))
             .OrderBy(m => m.Month)
             .ToList();
 

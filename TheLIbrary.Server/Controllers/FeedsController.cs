@@ -16,6 +16,8 @@ public class FeedsController : ControllerBase
     private readonly LibraryDbContext _db;
     public FeedsController(LibraryDbContext db) { _db = db; }
 
+    private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
+
     private string BaseUrl => $"{Request.Scheme}://{Request.Host}";
 
     // New releases from starred authors (last 5 years), newest first. `all=true`
@@ -27,6 +29,8 @@ public class FeedsController : ControllerBase
         var rows = await _db.Books.AsNoTracking()
             .Where(b => (all || b.Author.Priority >= 1)
                      && !b.Suppressed
+                     // Foreign titles never belong on the releases pages (matches /api/books/recent-releases).
+                     && !b.Foreign
                      && b.FirstPublishYear != null
                      && b.FirstPublishYear >= cutoffYear)
             .Select(b => new
@@ -58,7 +62,8 @@ public class FeedsController : ControllerBase
                     new XElement("title", $"{r.AuthorName} — {r.Title} ({r.FirstPublishYear})"),
                     new XElement("link", link),
                     new XElement("guid", new XAttribute("isPermaLink", "false"), $"thelibrary:book:{r.Id}"),
-                    new XElement("author", r.AuthorName),
+                    // RSS 2.0 <author> must be an e-mail address; a bare name goes in dc:creator.
+                    new XElement(Dc + "creator", r.AuthorName),
                     new XElement("pubDate", pubDate.ToString("r")),
                     new XElement("description", r.Owned ? "Owned" : "Missing"));
             });
@@ -71,8 +76,12 @@ public class FeedsController : ControllerBase
             new XElement("lastBuildDate", DateTime.UtcNow.ToString("r")),
             items);
 
-        var rss = new XElement("rss", new XAttribute("version", "2.0"), channel);
-        var doc = new XDocument(new XDeclaration("1.0", "utf-8", null), rss);
+        var rss = new XElement("rss",
+            new XAttribute("version", "2.0"),
+            new XAttribute(XNamespace.Xmlns + "dc", Dc),
+            channel);
+        var doc = new XDocument(new XDeclaration("1.0", "utf-8", null),
+            TheLibrary.Server.Infrastructure.XmlText.CleanTree(rss));
         return Content(doc.ToString(), "application/rss+xml;charset=utf-8");
     }
 }

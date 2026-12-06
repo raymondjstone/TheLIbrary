@@ -258,7 +258,38 @@ public sealed class SyncService
 
         await db.SaveChangesAsync(ct);
 
+        await UnexcludeAuthorsWithFilesAsync(db, _log, ct);
+
         await FlattenQuarantineRootsAsync(db, ct);
+    }
+
+    // Rule: an author whose ebook files we hold is never Excluded. The folder
+    // pass above heals by FOLDER NAME, which misses files linked to an author
+    // whose name doesn't normalise to the folder ("Paula M Block" in
+    // "/Paula M. Block/", "A B Jr Guthrie" in "/Guthrie, A. B., Jr/") — prod had
+    // ~20 such authors stuck Excluded with real books on disk, and the refresher
+    // wouldn't revisit them for months. Heal by the file's AuthorId instead.
+    // Real files only (TitleFolder set — folder-pointer rows are not books), and
+    // archived files are inert so they don't count.
+    internal static async Task<int> UnexcludeAuthorsWithFilesAsync(LibraryDbContext db, ILogger log, CancellationToken ct)
+    {
+        var archiveLeaf = await ArchivePolicy.LoadLeafAsync(db, ct);
+        var heldFiles = db.LocalBookFiles
+            .Where(ArchivePolicy.NotUnder(archiveLeaf))
+            .Where(f => f.AuthorId != null && f.TitleFolder != null && f.TitleFolder != "");
+        var stuck = await db.Authors
+            .Where(a => a.Status == AuthorStatus.Excluded && heldFiles.Any(f => f.AuthorId == a.Id))
+            .ToListAsync(ct);
+        if (stuck.Count == 0) return 0;
+
+        foreach (var a in stuck)
+        {
+            a.Status = AuthorStatus.Active;
+            a.ExclusionReason = null;
+            log.LogInformation("Un-excluded '{Name}' (#{Id}) — files linked to this author are on disk", a.Name, a.Id);
+        }
+        await db.SaveChangesAsync(ct);
+        return stuck.Count;
     }
 
     // Self-heal invariant: the __unknown quarantine is a FLAT bucket of loose

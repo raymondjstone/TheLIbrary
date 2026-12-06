@@ -47,26 +47,46 @@ public class OPDSController : ControllerBase
         return Xml(feed);
     }
 
+    // 110k+ active authors make a single feed tens of MB — unusable in a
+    // reading app — so the list is paged (OPDS rel="next"/"previous") and
+    // skips authors that have no works at all.
+    private const int AuthorsPageSize = 100;
+
     [HttpGet("authors.xml")]
-    public async Task<ContentResult> Authors(CancellationToken ct)
+    public async Task<ContentResult> Authors([FromQuery] int page = 1, CancellationToken ct = default)
     {
+        if (page < 1) page = 1;
         var authors = await _db.Authors.AsNoTracking()
-            .Where(a => a.Status == AuthorStatus.Active)
-            .OrderBy(a => a.Name)
-            .Select(a => new { a.Id, a.Name, a.Priority, BookCount = a.Books.Count() })
+            .Where(a => a.Status == AuthorStatus.Active && a.Books.Any())
+            .OrderBy(a => a.Name).ThenBy(a => a.Id)
+            .Skip((page - 1) * AuthorsPageSize)
+            .Take(AuthorsPageSize + 1) // one extra row tells us whether a next page exists
+            .Select(a => new { a.Id, a.Name, BookCount = a.Books.Count() })
             .ToListAsync(ct);
 
-        var entries = authors.Select(a => NavEntry(
+        var hasNext = authors.Count > AuthorsPageSize;
+        var entries = authors.Take(AuthorsPageSize).Select(a => NavEntry(
             $"thelibrary:author:{a.Id}",
             a.Name,
             $"{a.BookCount} works",
             $"{BaseUrl}/opds/authors/{a.Id}.xml"));
 
-        return Xml(BuildFeed("thelibrary:authors", "Authors", entries));
+        var feed = BuildFeed("thelibrary:authors", page == 1 ? "Authors" : $"Authors (page {page})", entries);
+        if (page > 1)
+            feed.Add(PageLink("previous", $"{BaseUrl}/opds/authors.xml?page={page - 1}"));
+        if (hasNext)
+            feed.Add(PageLink("next", $"{BaseUrl}/opds/authors.xml?page={page + 1}"));
+        return Xml(feed);
     }
 
+    private static XElement PageLink(string rel, string href)
+        => new(Atom + "link",
+            new XAttribute("rel", rel),
+            new XAttribute("href", href),
+            new XAttribute("type", "application/atom+xml;profile=opds-catalog;kind=navigation"));
+
     [HttpGet("authors/{id:int}.xml")]
-    public async Task<ActionResult<ContentResult>> AuthorFeed(int id, CancellationToken ct)
+    public async Task<IActionResult> AuthorFeed(int id, CancellationToken ct)
     {
         var author = await _db.Authors.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
         if (author is null) return NotFound();
@@ -132,7 +152,8 @@ public class OPDSController : ControllerBase
     public async Task<ContentResult> Missing(CancellationToken ct)
     {
         var books = await _db.Books.AsNoTracking()
-            .Where(b => b.Author.Priority >= 1).Where(BookOwnership.NotOwned)
+            // Match /api/books/missing: suppressed (and foreign) works are hidden.
+            .Where(b => b.Author.Priority >= 1 && !b.Suppressed && !b.Foreign).Where(BookOwnership.NotOwned)
             .OrderByDescending(b => b.Wanted)
             .ThenByDescending(b => b.Author.Priority)
             .ThenBy(b => b.Author.Name)
@@ -181,6 +202,7 @@ public class OPDSController : ControllerBase
         var cutoffYear = DateTime.UtcNow.Year - 5;
         var books = await _db.Books.AsNoTracking()
             .Where(b => b.Author.Priority >= 1
+                && !b.Suppressed && !b.Foreign
                 && b.FirstPublishYear >= cutoffYear
                 && (b.NormalizedTitle == null || !_db.Books.Any(b2 =>
                     b2.AuthorId == b.AuthorId && b2.NormalizedTitle == b.NormalizedTitle
@@ -248,7 +270,8 @@ public class OPDSController : ControllerBase
 
     private ContentResult Xml(XElement feed)
     {
-        var doc = new XDocument(new XDeclaration("1.0", "utf-8", null), feed);
+        var doc = new XDocument(new XDeclaration("1.0", "utf-8", null),
+            TheLibrary.Server.Infrastructure.XmlText.CleanTree(feed));
         return Content(doc.ToString(), "application/atom+xml;charset=utf-8");
     }
 }

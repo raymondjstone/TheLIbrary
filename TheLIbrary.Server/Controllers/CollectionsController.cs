@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using TheLibrary.Server.Data;
 using TheLibrary.Server.Data.Models;
 using TheLibrary.Server.Services.Sync;
@@ -14,7 +15,14 @@ namespace TheLibrary.Server.Controllers;
 public class CollectionsController : ControllerBase
 {
     private readonly LibraryDbContext _db;
-    public CollectionsController(LibraryDbContext db) { _db = db; }
+    private readonly IMemoryCache? _cache;
+    public CollectionsController(LibraryDbContext db, IMemoryCache? cache = null) { _db = db; _cache = cache; }
+
+    // Genre facets aggregate ~76 MB of Subjects text across ~900k books (~17s on
+    // prod). A database-side STRING_SPLIT was measured and is far slower (~100s),
+    // so the in-memory aggregate stays and its result is cached instead —
+    // genre totals drift slowly, a few minutes stale is fine.
+    private static readonly TimeSpan GenreCacheTtl = TimeSpan.FromMinutes(10);
 
     public sealed record CollectionSummary(int Id, string Name, int BookCount, DateTime CreatedAt);
     public sealed record BookRow(
@@ -120,6 +128,16 @@ public class CollectionsController : ControllerBase
     [HttpGet("genres")]
     public async Task<IReadOnlyList<GenreTag>> Genres(CancellationToken ct)
     {
+        if (_cache is null) return await ComputeGenresAsync(ct);
+        return (await _cache.GetOrCreateAsync("collections:genres", e =>
+        {
+            e.AbsoluteExpirationRelativeToNow = GenreCacheTtl;
+            return ComputeGenresAsync(ct);
+        }))!;
+    }
+
+    private async Task<IReadOnlyList<GenreTag>> ComputeGenresAsync(CancellationToken ct)
+    {
         var rows = await _db.Books.AsNoTracking()
             .Where(b => b.Subjects != null && b.Subjects != "" && !b.Suppressed)
             .Select(b => new { b.Subjects, Owned = b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any() })
@@ -146,9 +164,13 @@ public class CollectionsController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<BookRow>>> ByGenre([FromQuery] string genre, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(genre)) return BadRequest(new { error = "genre is required." });
-        var like = $"%{genre.Trim()}%";
+        // Match the whole ';'-delimited tag in SQL. The old LIKE '%genre%' took
+        // the first 500 SUBSTRING hits and only then kept exact tags, so a broad
+        // tag like "Fiction" lost most of its books to "Science fiction" etc.
+        // string.Contains also escapes LIKE wildcards in the tag ('_', '%').
+        var delimited = ";" + genre.Trim() + ";";
         var rows = await _db.Books.AsNoTracking()
-            .Where(b => !b.Suppressed && b.Subjects != null && EF.Functions.Like(b.Subjects, like))
+            .Where(b => !b.Suppressed && b.Subjects != null && (";" + b.Subjects + ";").Contains(delimited))
             .OrderByDescending(b => b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any())
             .ThenByDescending(b => b.FirstPublishYear)
             .ThenBy(b => b.Title)

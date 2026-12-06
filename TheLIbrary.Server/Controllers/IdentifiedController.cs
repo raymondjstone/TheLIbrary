@@ -769,8 +769,7 @@ public class IdentifiedController : ControllerBase
                 {
                     var bytes = await System.IO.File.ReadAllBytesAsync(convertedPath, ct);
                     try { System.IO.File.Delete(convertedPath); } catch { /* best effort */ }
-                    Response.Headers["Content-Disposition"] =
-                        $"inline; filename=\"{Path.GetFileNameWithoutExtension(scan.FullPath)}.epub\"";
+                    TheLibrary.Server.Infrastructure.InlineDisposition.Set(Response, $"{Path.GetFileNameWithoutExtension(scan.FullPath)}.epub");
                     return File(bytes, "application/epub+zip");
                 }
             }

@@ -133,7 +133,7 @@ public class FilesController : ControllerBase
                 {
                     var bytes = await System.IO.File.ReadAllBytesAsync(convertedPath, ct);
                     try { System.IO.File.Delete(convertedPath); } catch { /* best effort */ }
-                    Response.Headers["Content-Disposition"] = $"inline; filename=\"{Path.GetFileNameWithoutExtension(conversionSource)}.epub\"";
+                    TheLibrary.Server.Infrastructure.InlineDisposition.Set(Response, $"{Path.GetFileNameWithoutExtension(conversionSource)}.epub");
                     return File(bytes, "application/epub+zip");
                 }
             }
@@ -183,8 +183,7 @@ public class FilesController : ControllerBase
         // which is why an earlier version of this endpoint kept downloading
         // the PDF rather than previewing it. We still expose the filename so
         // the browser's "save as" dialog picks a sensible default.
-        var safeName = resolution.Ok.FileName.Replace("\"", "");
-        Response.Headers["Content-Disposition"] = $"inline; filename=\"{safeName}\"";
+        TheLibrary.Server.Infrastructure.InlineDisposition.Set(Response, resolution.Ok.FileName);
 
         // EnableRangeProcessing lets the browser stream large EPUB/PDFs without
         // pulling the whole file into memory — epub.js + the native PDF viewer

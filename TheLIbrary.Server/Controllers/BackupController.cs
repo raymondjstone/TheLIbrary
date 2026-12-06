@@ -59,7 +59,12 @@ public class BackupController : ControllerBase
         // Books: only rows worth preserving — manual works (not on OL, can't be
         // re-fetched) and anything carrying user state (wanted / read / owned /
         // suppressed). Keyed by author OL key + work key so a restore can re-map.
-        var allBookRows = await _db.Books.AsNoTracking()
+        // Filtered in SQL: the old version pulled all ~2M Book rows (subjects
+        // included) into memory and kept the few thousand with user state.
+        var bookRows = await _db.Books.AsNoTracking()
+            .Where(b => b.OpenLibraryWorkKey.StartsWith(ManualWorkKey.Prefix)
+                     || b.Wanted || b.ManuallyOwned || b.OwnedDifferentEdition || b.Suppressed
+                     || b.ReadStatus != Data.Models.ReadStatus.Unread)
             .Select(b => new
             {
                 b.Id, b.AuthorId, AuthorOpenLibraryKey = b.Author.OpenLibraryKey,
@@ -69,11 +74,6 @@ public class BackupController : ControllerBase
                 b.OwnedDifferentEdition, b.OwnedDifferentEditionAt,
             })
             .ToListAsync(ct);
-        var bookRows = allBookRows
-            .Where(b => ManualWorkKey.IsManual(b.OpenLibraryWorkKey)
-                     || b.Wanted || b.ManuallyOwned || b.OwnedDifferentEdition || b.Suppressed
-                     || b.ReadStatus != Data.Models.ReadStatus.Unread)
-            .ToList();
 
         var meta = new
         {
@@ -206,6 +206,14 @@ public class BackupController : ControllerBase
         var strategy = _db.Database.CreateExecutionStrategy();
         await strategy.ExecuteAsync(async () =>
         {
+            // EnableRetryOnFailure re-runs this whole lambda after a transient
+            // failure. Start each attempt clean: otherwise counts/warnings double
+            // up and entities Added by the rolled-back attempt are still in the
+            // change tracker and get inserted a second time.
+            Array.Clear(counts);
+            warnings.Clear();
+            _db.ChangeTracker.Clear();
+
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
 
             // 1. Settings / locations / nzb / blacklist / ignored — simple upserts.
@@ -268,13 +276,19 @@ public class BackupController : ControllerBase
             {
                 Author? a = null;
                 if (!string.IsNullOrWhiteSpace(r.OpenLibraryKey)) byKey.TryGetValue(r.OpenLibraryKey!, out a);
-                if (a is null) byName.TryGetValue(r.Name, out a);
+                // Name fallback only when the keys can't disagree: a backup row for
+                // "John Smith" (OL1A) must not overwrite a different "John Smith"
+                // (OL2A) already in the DB — that would restamp the wrong author's
+                // status/priority and re-home the backup's books onto them.
+                if (a is null && byName.TryGetValue(r.Name, out var named)
+                    && (string.IsNullOrWhiteSpace(r.OpenLibraryKey) || string.IsNullOrWhiteSpace(named.OpenLibraryKey)))
+                    a = named;
                 if (a is null)
                 {
                     a = new Author { Name = r.Name, OpenLibraryKey = r.OpenLibraryKey, CreationSource = "restore" };
                     _db.Authors.Add(a);
                     if (!string.IsNullOrWhiteSpace(r.OpenLibraryKey)) byKey[r.OpenLibraryKey!] = a;
-                    byName[r.Name] = a;
+                    byName.TryAdd(r.Name, a);
                     counts[5]++;
                 }
                 else counts[6]++;

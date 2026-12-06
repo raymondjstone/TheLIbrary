@@ -330,6 +330,14 @@ public partial class AuthorsController : ControllerBase
             .ToListAsync(ct))
             .ToHashSet();
 
+        // Index children by canonical and names by id up front. Scanning
+        // allAuthors inside the per-author loop was O(N²) — ~137k authors meant
+        // ~19 billion comparisons, and the page timed out at the 60s gateway.
+        var childrenByCanonical = allAuthors
+            .Where(a => a.LinkedToAuthorId.HasValue && !a.IsPenName)
+            .ToLookup(a => a.LinkedToAuthorId!.Value, a => a.Id);
+        var nameById = allAuthors.ToDictionary(a => a.Id, a => a.Name);
+
         var results = new List<StalledAuthorRow>();
 
         foreach (var author in nonPending)
@@ -341,10 +349,7 @@ public partial class AuthorsController : ControllerBase
 
             // Build the set of author ids whose files and books count for this row:
             // the author itself plus any non-pen-name linked children.
-            var childIds = allAuthors
-                .Where(a => a.LinkedToAuthorId == author.Id && !a.IsPenName)
-                .Select(a => a.Id)
-                .ToList();
+            var childIds = childrenByCanonical[author.Id];
 
             var familyIds = new HashSet<int> { author.Id };
             foreach (var cid in childIds) familyIds.Add(cid);
@@ -364,7 +369,7 @@ public partial class AuthorsController : ControllerBase
                 ? author.LinkedToAuthorId
                 : null;
             string? canonicalName = canonicalId.HasValue
-                ? allAuthors.FirstOrDefault(a => a.Id == canonicalId.Value)?.Name
+                ? nameById.GetValueOrDefault(canonicalId.Value)
                 : null;
 
             results.Add(new StalledAuthorRow(

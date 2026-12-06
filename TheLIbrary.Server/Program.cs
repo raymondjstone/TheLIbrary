@@ -18,7 +18,11 @@ var inMemoryDatabaseName = builder.Configuration["Testing:InMemoryDatabaseName"]
 builder.Services.AddControllers(o =>
         o.Filters.Add<TheLibrary.Server.Infrastructure.ApiExceptionFilter>())
     .AddJsonOptions(o =>
-        o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
+    {
+        o.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+        // Stored timestamps are UTC; emit them with a 'Z' so browsers don't read them as local time.
+        o.JsonSerializerOptions.Converters.Add(new TheLibrary.Server.Infrastructure.UtcDateTimeJsonConverter());
+    });
 builder.Services.AddProblemDetails();
 builder.Services.AddMemoryCache();
 builder.Services.AddOpenApi();
@@ -33,6 +37,9 @@ builder.Services.AddDbContext<LibraryDbContext>(opt =>
     if (useInMemoryDatabase)
     {
         opt.UseInMemoryDatabase(inMemoryDatabaseName);
+        // Test-only store: let transactional endpoints (e.g. backup restore) run
+        // instead of throwing — the in-memory provider just has no rollback.
+        opt.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning));
     }
     else
     {

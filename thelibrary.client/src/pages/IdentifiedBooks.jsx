@@ -520,7 +520,7 @@ export default function IdentifiedBooks() {
     // work-search pane — fully applied in one step (author resolved/created,
     // book ensured, file moved and linked, row retired), so no separate Apply
     // click is needed afterwards.
-    const useWork = async (id, work) => {
+    const applyWork = async (id, work) => {
         const r = await fetch(`/api/identified/${id}/use-work`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -874,7 +874,7 @@ export default function IdentifiedBooks() {
                                 { label: 'Suggested title', value: workSearch.suggestedTitle },
                                 { label: 'Author', value: workSearch.author },
                             ]}
-                            onUse={(work) => useWork(workSearch.id, work)} />
+                            onUse={(work) => applyWork(workSearch.id, work)} />
                     </div>
                 </div>
             )}

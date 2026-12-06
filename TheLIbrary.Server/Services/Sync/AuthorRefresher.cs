@@ -198,7 +198,7 @@ public sealed class AuthorRefresher
         // backfill subjects/series for books that predate this feature.
         var existingBooks = await _db.Books
             .Where(b => b.AuthorId == author.Id)
-            .Select(b => new { b.Id, b.OpenLibraryWorkKey, b.Subjects, b.SeriesId, b.SeriesPosition })
+            .Select(b => new { b.Id, b.OpenLibraryWorkKey, b.Subjects, b.SeriesId, b.SeriesPosition, b.CoverId })
             .ToListAsync(ct);
         var existingByKey = existingBooks.ToDictionary(
             b => b.OpenLibraryWorkKey, b => b, StringComparer.OrdinalIgnoreCase);
@@ -221,7 +221,7 @@ public sealed class AuthorRefresher
         {
             existingBooks = await _db.Books
                 .Where(b => b.AuthorId == author.Id)
-                .Select(b => new { b.Id, b.OpenLibraryWorkKey, b.Subjects, b.SeriesId, b.SeriesPosition })
+                .Select(b => new { b.Id, b.OpenLibraryWorkKey, b.Subjects, b.SeriesId, b.SeriesPosition, b.CoverId })
                 .ToListAsync(ct);
             existingByKey = existingBooks.ToDictionary(b => b.OpenLibraryWorkKey, b => b, StringComparer.OrdinalIgnoreCase);
             seen = new HashSet<string>(existingByKey.Keys, StringComparer.OrdinalIgnoreCase);
@@ -269,7 +269,9 @@ public sealed class AuthorRefresher
                     bool needsSubjects = existing.Subjects is null;
                     bool needsSeriesName = existing.SeriesId is null && seriesName is not null;
                     bool needsPosition = existing.SeriesPosition is null && seriesPos is not null;
-                    if (needsSubjects || needsSeriesName || needsPosition)
+                    // A cover added on OpenLibrary after we first imported the work.
+                    bool needsCover = existing.CoverId is null && doc.CoverId is not null;
+                    if (needsSubjects || needsSeriesName || needsPosition || needsCover)
                     {
                         int? newSeriesId = existing.SeriesId;
                         if (needsSeriesName && seriesName is not null)
@@ -282,6 +284,7 @@ public sealed class AuthorRefresher
                             .ExecuteUpdateAsync(s => s
                                 .SetProperty(b => b.Subjects, _ => needsSubjects ? BuildSubjects(doc.Subject) : existing.Subjects)
                                 .SetProperty(b => b.SeriesId, _ => newSeriesId)
+                                .SetProperty(b => b.CoverId, _ => needsCover ? doc.CoverId : existing.CoverId)
                                 .SetProperty(b => b.SeriesPosition, _ => needsPosition ? seriesPos : existing.SeriesPosition), ct);
                     }
                 }

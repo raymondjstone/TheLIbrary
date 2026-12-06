@@ -51,6 +51,14 @@ const fmtNextRun = (iso) => {
     return d.toLocaleString()
 }
 
+// 47 → "47s", 754 → "12m 34s", 4000 → "1h 06m".
+const formatDuration = (secs) => {
+    const s = Math.round(secs)
+    if (s < 60) return `${s}s`
+    if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
+    return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
+}
+
 function JobHistory({ jobId }) {
     const [history, setHistory] = useState(null)
     const [open, setOpen] = useState(false)
@@ -94,7 +102,7 @@ function JobHistory({ jobId }) {
                                     {h.finishedAt ? new Date(h.finishedAt).toLocaleString() : '—'}
                                 </td>
                                 <td style={{ padding: '0.15rem 0.5rem', color: 'var(--subtle)' }}>
-                                    {h.durationSeconds != null ? `${Math.round(h.durationSeconds)}s` : '—'}
+                                    {h.durationSeconds != null ? formatDuration(h.durationSeconds) : '—'}
                                     {h.exceptionMessage && <span title={h.exceptionMessage} style={{ marginLeft: '0.3rem', cursor: 'help' }}>⚠</span>}
                                 </td>
                             </tr>
