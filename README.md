@@ -952,7 +952,9 @@ original**. On the CIFS/NFS mounts this library lives on, `File.Move` can copy t
 the destination but leave the source behind (a deferred or silently-failed
 unlink); left unchecked, the next sync scan re-imports that orphan as a fresh
 `LocalBookFile` and the book reappears as a duplicate with no new files added.
-Confirming removal after each move closes that resurrection path.
+Confirming removal after each move closes that resurrection path. The same helper skips any move whose source and destination are the same
+location (case-insensitively), so a case-only rename can never have its
+"leftover source" cleanup delete the file it just moved.
 
 The organizer also handles libraries recorded under Windows UNC paths
 (`\\server\share\…`) when the server runs in a Docker container with the share

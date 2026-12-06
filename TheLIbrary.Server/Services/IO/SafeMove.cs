@@ -12,8 +12,15 @@ namespace TheLibrary.Server.Services.IO;
 // as a failure. The move itself still throws on real errors for the caller.
 public static class SafeMove
 {
+    // Both helpers no-op when source and destination are the same location
+    // (FsPath.SameLocation: case-insensitive, normalised). On the case-insensitive
+    // share a case-only rename leaves File.Exists(source) true AFTER the move —
+    // it's the same file — so the "lingering source" cleanup below would delete
+    // the file that was just moved. ~30 callers use SafeMove directly, bypassing
+    // the IFileSystem wrapper's guard, so the guard lives here too.
     public static void File(string source, string destination, bool overwrite = false)
     {
+        if (FsPath.SameLocation(source, destination)) return;
         System.IO.File.Move(source, destination, overwrite);
         if (System.IO.File.Exists(source) && System.IO.File.Exists(destination))
         {
@@ -24,6 +31,7 @@ public static class SafeMove
 
     public static void Directory(string source, string destination)
     {
+        if (FsPath.SameLocation(source, destination)) return;
         System.IO.Directory.Move(source, destination);
         if (System.IO.Directory.Exists(source) && System.IO.Directory.Exists(destination))
         {
