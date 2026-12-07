@@ -13,6 +13,13 @@ WORKDIR /src
 COPY TheLIbrary.Server/TheLIbrary.Server.csproj TheLIbrary.Server/
 RUN dotnet restore TheLIbrary.Server/TheLIbrary.Server.csproj /p:SkipSpa=true
 COPY TheLIbrary.Server/ TheLIbrary.Server/
+# Swap the committed wwwroot for the freshly built client BEFORE publishing.
+# MapStaticAssets serves from the endpoints manifest and the precompressed .gz/.br
+# files that publish generates from wwwroot; copying dist over the publish output
+# afterwards left those describing the old committed files, so browsers were sent a
+# stale index.html.gz (or a wrong Content-Length) whenever wwwroot lagged the client.
+RUN rm -rf TheLIbrary.Server/wwwroot
+COPY --from=frontend /app/client/dist TheLIbrary.Server/wwwroot
 RUN dotnet publish TheLIbrary.Server/TheLIbrary.Server.csproj -c Release -o /app/publish --no-restore /p:SkipSpa=true
 
 # Stage 3: Runtime
@@ -55,7 +62,6 @@ RUN if [ "$INSTALL_CALIBRE" = "true" ]; then \
     fi
 
 COPY --from=backend /app/publish .
-COPY --from=frontend /app/client/dist /app/wwwroot
 RUN echo "=== /app contents ===" && ls -la /app/ && echo "=== /app/wwwroot ===" && ls -la /app/wwwroot/ && test -f /app/wwwroot/index.html
 
 ENV ASPNETCORE_ENVIRONMENT=Production

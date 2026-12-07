@@ -41,17 +41,41 @@
     <PackageReference Include="SharpCompress" Version="0.49.1" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(SkipSpa)' != 'true'">
+  <!-- Dev only. In Release, BuildFrontend copies dist into wwwroot itself; keeping the
+       esproj reference there too makes it publish dist as a second set of static web
+       assets, and the publish fails with "Conflicting assets with the same target path
+       'favicon.svg.gz'". -->
+  <ItemGroup Condition="'$(SkipSpa)' != 'true' AND '$(Configuration)' != 'Release'">
     <ProjectReference Include="..\thelibrary.client\thelibrary.client.esproj">
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
 
-  <Target Name="BuildFrontend" BeforeTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(SkipSpa)' != 'true'">
+  <!-- npm ci deletes and reinstalls node_modules, so only run it when package-lock.json
+       is newer than the install (npm writes node_modules/.package-lock.json on install). -->
+  <Target Name="InstallFrontendPackages" Condition="'$(Configuration)' == 'Release' AND '$(SkipSpa)' != 'true'"
+          Inputs="$(ClientDir)\package-lock.json" Outputs="$(ClientDir)\node_modules\.package-lock.json">
     <Exec Command="npm ci" WorkingDirectory="$(ClientDir)" />
+  </Target>
+
+  <Target Name="BuildFrontend" BeforeTargets="BeforeBuild" DependsOnTargets="InstallFrontendPackages" Condition="'$(Configuration)' == 'Release' AND '$(SkipSpa)' != 'true'">
     <Exec Command="npm run build" WorkingDirectory="$(ClientDir)" />
     <RemoveDir Directories="$(MSBuildProjectDirectory)\wwwroot" />
-    <Exec Command="xcopy &quot;$(ClientDir)\dist&quot; &quot;$(MSBuildProjectDirectory)\wwwroot&quot; /E /I /Y" />
+    <ItemGroup>
+      <_ClientDistFiles Include="$(ClientDir)\dist\**\*" />
+    </ItemGroup>
+    <!-- MSBuild Copy rather than xcopy so a Release build also works off Windows. -->
+    <Copy SourceFiles="@(_ClientDistFiles)" DestinationFolder="$(MSBuildProjectDirectory)\wwwroot\%(RecursiveDir)" />
+    <!-- Content items for wwwroot were globbed when the project loaded, before the copy
+         above; the client build gives assets new hashed names, so refresh the list or
+         static web assets go looking for the old files and the publish fails. -->
+    <!-- (A wildcard Remove inside a target is matched against the disk, so it can't
+         drop items whose files were just deleted; remove by item identity instead.) -->
+    <ItemGroup>
+      <_StaleWwwrootContent Include="@(Content)" Condition="$([System.String]::Copy('%(Identity)').Replace('/', '\').StartsWith('wwwroot\'))" />
+      <Content Remove="@(_StaleWwwrootContent)" />
+      <Content Include="wwwroot\**" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
   </Target>
 
 </Project>
