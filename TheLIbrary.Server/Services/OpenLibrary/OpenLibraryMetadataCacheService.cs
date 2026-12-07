@@ -176,6 +176,11 @@ public sealed class OpenLibraryMetadataCacheService
         }
 
         await db.SaveChangesAsync(ct);
+        // Subjects were backfilled — drop the cached genre facets so the
+        // Collections page reflects them now rather than after the cache TTL.
+        if (booksUpdated > 0)
+            scope.ServiceProvider.GetService<Microsoft.Extensions.Caching.Memory.IMemoryCache>()
+                ?.Remove(TheLibrary.Server.Controllers.CollectionsController.GenreCacheKey);
         _currentMessage = $"Done — {booksUpdated} book(s) updated, {coversCached} cover(s) cached";
         return new OpenLibraryMetadataCacheSummary(booksUpdated, coversCached);
     }

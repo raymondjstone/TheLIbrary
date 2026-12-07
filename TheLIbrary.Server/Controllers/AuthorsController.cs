@@ -1466,8 +1466,7 @@ public partial class AuthorsController : ControllerBase
     private async Task<string?> LibraryRootForAsync(string fullPath, CancellationToken ct)
     {
         var roots = await _db.LibraryLocations.AsNoTracking().Where(l => l.Enabled).Select(l => l.Path).ToListAsync(ct);
-        return roots.FirstOrDefault(r =>
-            fullPath.StartsWith(r.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        return roots.FirstOrDefault(r => FsPath.IsUnderOrEqual(fullPath, r));
     }
 
     // After moving oldPath → newPath on disk, repoint every DB row at or under the
@@ -2238,6 +2237,12 @@ public partial class AuthorsController : ControllerBase
             if (string.IsNullOrWhiteSpace(root)) return null;
         }
 
+        // `folder` must be ONE real folder name. Unchecked, "." / ".." / "a/../.."
+        // resolved basePath to the library root (or above it) — and the prefix
+        // check below only constrains `relativePath` to basePath, so
+        // DELETE /api/untracked?folder=. recursively deleted the whole location.
+        if (!IsSingleFolderName(folder)) return null;
+
         var normalizedRelative = NormalizeRelativePath(relativePath);
         var basePath = normalizedBucket switch
         {
@@ -2253,20 +2258,30 @@ public partial class AuthorsController : ControllerBase
             ? basePath
             : Path.Combine(basePath, normalizedRelative.Replace('/', Path.DirectorySeparatorChar));
         var fullBase = Path.GetFullPath(basePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var fullCombined = Path.GetFullPath(combined);
-        if (!fullCombined.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+        var fullCombined = Path.GetFullPath(combined).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        // Exactly the base, or under it at a separator boundary — a bare
+        // StartsWith let "../FolderX" through for folder "Folder".
+        if (!string.Equals(fullCombined, fullBase, StringComparison.OrdinalIgnoreCase)
+            && !fullCombined.StartsWith(fullBase + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !fullCombined.StartsWith(fullBase + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             return null;
         return fullCombined;
+    }
+
+    internal static bool IsSingleFolderName(string? folder)
+    {
+        var f = folder?.Trim();
+        return !string.IsNullOrEmpty(f)
+            && f != "." && f != ".."
+            && f.IndexOfAny(['/', '\\']) < 0
+            && f.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
     }
 
     private static string? FindLibraryRootForPath(string? fullPath, IReadOnlyList<string> roots)
     {
         if (string.IsNullOrWhiteSpace(fullPath)) return null;
-        return roots.FirstOrDefault(root =>
-        {
-            var cleanRoot = root.TrimEnd('\\', '/');
-            return fullPath.StartsWith(cleanRoot, StringComparison.OrdinalIgnoreCase);
-        });
+        // Separator-bounded: "/Books/Collection2/x" is not under "/Books/Collection".
+        return roots.FirstOrDefault(root => FsPath.IsUnderOrEqual(fullPath, root));
     }
 
     private static string NormalizeRelativePath(string? path)

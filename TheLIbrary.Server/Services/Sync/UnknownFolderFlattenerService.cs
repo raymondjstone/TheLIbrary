@@ -114,7 +114,16 @@ public sealed class UnknownFolderFlattenerService
             }
             if (dbRowsUpdated > 0)
                 await db.SaveChangesAsync(ct);
-            dbRowsUpdated += await QuarantinePathRewriter.ApplyAsync(db, pathRewrites, ct);
+            // Best-effort: the files have already moved and LocalBookFiles are saved.
+            try
+            {
+                dbRowsUpdated += await QuarantinePathRewriter.ApplyAsync(db, pathRewrites, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning(ex, "Flatten __unknown: could not carry scan/check/index rows for {Count} moved file(s)", pathRewrites.Count);
+                db.ChangeTracker.Clear();
+            }
         }
 
         var summary = new UnknownFolderFlattenSummary(

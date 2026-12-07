@@ -35,4 +35,23 @@ public class SyncUnexcludeTests
         Assert.Equal(AuthorStatus.Excluded, byId[3].Status);
         Assert.Equal(AuthorStatus.Excluded, byId[4].Status);
     }
+
+    [Fact]
+    public async Task Unblacklists_Authors_Whose_Files_Are_On_Disk()
+    {
+        await using var db = new LibraryDbContext(new DbContextOptionsBuilder<LibraryDbContext>()
+            .UseInMemoryDatabase($"unblacklist-{Guid.NewGuid():N}").Options);
+        db.Authors.AddRange(
+            new Author { Id = 1, Name = "Writer A", Status = AuthorStatus.Active },
+            new Author { Id = 2, Name = "Writer B", Status = AuthorStatus.Active });
+        db.LocalBookFiles.Add(new LocalBookFile { Id = 1, AuthorId = 1, AuthorFolder = "Writer. A", TitleFolder = "Book", FullPath = "/Books/Collection/Writer. A/Book.epub" });
+        db.AuthorBlacklist.AddRange(
+            new AuthorBlacklist { Id = 1, Name = "Writer A", NormalizedName = TitleNormalizer.NormalizeAuthor("Writer A") },
+            new AuthorBlacklist { Id = 2, Name = "Writer B", NormalizedName = TitleNormalizer.NormalizeAuthor("Writer B") });
+        await db.SaveChangesAsync();
+
+        await SyncService.UnexcludeAuthorsWithFilesAsync(db, NullLogger.Instance, default);
+
+        Assert.Equal("Writer B", (await db.AuthorBlacklist.SingleAsync()).Name);
+    }
 }

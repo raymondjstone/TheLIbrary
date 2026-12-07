@@ -24,7 +24,11 @@ public sealed class BooksControllerFileCoverageTests : IDisposable
     public void Dispose() { try { Directory.Delete(_root, recursive: true); } catch { } }
 
     private static BooksController NewController(LibraryDbContext db)
-        => new(db, httpFactory: null!, new SystemFileSystem());
+    {
+        var fs = new SystemFileSystem();
+        return new(db, httpFactory: null!, fs,
+            new TheLibrary.Server.Services.Sync.UntrackedAuthorAssigner(db, null!, fs));
+    }
 
     [Fact]
     public async Task Duplicates_Lists_A_Two_File_Book()

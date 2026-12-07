@@ -68,28 +68,28 @@ public class ImportController : ControllerBase
         var readingIds = toUpdate.Where(kv => kv.Value.Status == ReadStatus.Reading).Select(kv => kv.Key).ToList();
         var wantedIds = toUpdate.Where(kv => kv.Value.Wanted).Select(kv => kv.Key).ToList();
 
-        // For "read" rows we need to set ReadAt per-row — do individually for those with a date.
-        var readWithDate = toUpdate.Where(kv => kv.Value.Status == ReadStatus.Read && kv.Value.ReadAt.HasValue).ToList();
-        var readWithoutDate = readIds.Except(readWithDate.Select(kv => kv.Key)).ToList();
+        // Read: set the status for all of them, but only touch ReadAt when the CSV
+        // has a date — a row with no "Date Read" used to null out a read date the
+        // user had already recorded.
+        if (readIds.Count > 0)
+            await _db.Books.Where(b => readIds.Contains(b.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(b => b.ReadStatus, _ => ReadStatus.Read), ct);
 
-        if (readWithoutDate.Count > 0)
+        // Dated reads: load them in chunks rather than one query per book (a
+        // large export has thousands).
+        var readDates = toUpdate
+            .Where(kv => kv.Value.Status == ReadStatus.Read && kv.Value.ReadAt.HasValue)
+            .ToDictionary(kv => kv.Key, kv => kv.Value.ReadAt!.Value);
+        foreach (var chunk in readDates.Keys.Chunk(1000))
         {
-            await _db.Books.Where(b => readWithoutDate.Contains(b.Id))
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(b => b.ReadStatus, _ => ReadStatus.Read)
-                    .SetProperty(b => b.ReadAt, _ => (DateTime?)null), ct);
+            var ids = chunk.ToList();
+            foreach (var book in await _db.Books.Where(b => ids.Contains(b.Id)).ToListAsync(ct))
+                book.ReadAt = readDates[book.Id];
         }
 
-        foreach (var (id, (_, readAt, _)) in readWithDate)
-        {
-            var book = await _db.Books.FirstOrDefaultAsync(b => b.Id == id, ct);
-            if (book is null) continue;
-            book.ReadStatus = ReadStatus.Read;
-            book.ReadAt = readAt;
-        }
-
+        // Reading never downgrades a book already marked Read in the library.
         if (readingIds.Count > 0)
-            await _db.Books.Where(b => readingIds.Contains(b.Id))
+            await _db.Books.Where(b => readingIds.Contains(b.Id) && b.ReadStatus != ReadStatus.Read)
                 .ExecuteUpdateAsync(s => s.SetProperty(b => b.ReadStatus, _ => ReadStatus.Reading), ct);
 
         if (wantedIds.Count > 0)
@@ -799,13 +799,24 @@ public class ImportController : ControllerBase
                 _ => ReadStatus.Unread
             };
 
-            if (toUpdate.TryGetValue(best.Id, out var existing) && existing.Status == ReadStatus.Read)
+            var wanted = row.Shelf == "to-read";
+            if (toUpdate.TryGetValue(best.Id, out var existing))
             {
-                alreadyRead++;
+                if (existing.Status == ReadStatus.Read)
+                {
+                    alreadyRead++;
+                    continue;
+                }
+                // Several rows can map to one book (editions). A later row may
+                // raise the status but never lower it: "currently-reading" then
+                // "to-read" must stay Reading. A to-read row keeps the book wanted,
+                // unless another row says it's been read (read books aren't wanted).
+                toUpdate[best.Id] = StatusRank(readStatus) > StatusRank(existing.Status)
+                    ? (readStatus, row.DateRead, readStatus != ReadStatus.Read && (existing.Wanted || wanted))
+                    : (existing.Status, existing.ReadAt, existing.Wanted || wanted);
                 continue;
             }
 
-            var wanted = row.Shelf == "to-read";
             toUpdate[best.Id] = (readStatus, row.DateRead, wanted);
             matched++;
         }
@@ -813,6 +824,13 @@ public class ImportController : ControllerBase
 
         return (toUpdate, matched, alreadyRead, unmatched, unmatchedTitles);
     }
+
+    private static int StatusRank(ReadStatus s) => s switch
+    {
+        ReadStatus.Read => 2,
+        ReadStatus.Reading => 1,
+        _ => 0,
+    };
 
     private static List<PhysicalBookRow> ParsePhysicalBooksFile(string text)
     {

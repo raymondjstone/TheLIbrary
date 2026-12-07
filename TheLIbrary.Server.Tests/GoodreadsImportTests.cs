@@ -57,4 +57,37 @@ public class GoodreadsImportTests
         Assert.Equal(ReadStatus.Read, toUpdate[10].Status);
         Assert.True(toUpdate[12].Wanted);
     }
+
+    [Fact]
+    public void Later_Row_Never_Lowers_Status_For_Same_Book()
+    {
+        var books = new List<ImportController.GoodreadsCandidate> { new(20, "book", "Writer A") };
+        var rows = new List<ImportController.GoodreadsRow>
+        {
+            new("Book", "Writer A", "currently-reading", null, null),
+            new("Book", "Writer A", "to-read", null, null),
+        };
+
+        var (toUpdate, matched, _, _, _) = ImportController.MatchGoodreadsRows(rows, books);
+
+        Assert.Equal(1, matched);
+        Assert.Equal(ReadStatus.Reading, toUpdate[20].Status);
+        Assert.True(toUpdate[20].Wanted);
+    }
+
+    [Fact]
+    public void Read_Row_After_ToRead_Is_Not_Left_Wanted()
+    {
+        var books = new List<ImportController.GoodreadsCandidate> { new(30, "book", "Writer A") };
+        var rows = new List<ImportController.GoodreadsRow>
+        {
+            new("Book", "Writer A", "to-read", null, null),
+            new("Book", "Writer A", "read", new DateTime(2024, 3, 4), 4),
+        };
+
+        var (toUpdate, _, _, _, _) = ImportController.MatchGoodreadsRows(rows, books);
+
+        Assert.Equal(ReadStatus.Read, toUpdate[30].Status);
+        Assert.False(toUpdate[30].Wanted);
+    }
 }

@@ -17,11 +17,15 @@ public class BooksController : ControllerBase
     private readonly IHttpClientFactory _httpFactory;
     private readonly IFileSystem _fs;
 
-    public BooksController(LibraryDbContext db, IHttpClientFactory httpFactory, IFileSystem fs)
+    private readonly UntrackedAuthorAssigner? _assigner;
+
+    public BooksController(LibraryDbContext db, IHttpClientFactory httpFactory, IFileSystem fs,
+        UntrackedAuthorAssigner? assigner = null)
     {
         _db = db;
         _httpFactory = httpFactory;
         _fs = fs;
+        _assigner = assigner;
     }
 
     public sealed record UpdateBookRequest(string? Title, int? FirstPublishYear, int? AuthorId);
@@ -1565,12 +1569,6 @@ public class BooksController : ControllerBase
             .FirstOrDefaultAsync(b => b.Id == id, ct);
         if (book is null) return NotFound(new { error = "Book not found" });
 
-        var locationPaths = await _db.LibraryLocations
-            .AsNoTracking()
-            .Where(l => l.Enabled)
-            .Select(l => l.Path)
-            .ToListAsync(ct);
-
         string sourcePath;
         LocalBookFile? existingFile = null;
 
@@ -1591,39 +1589,38 @@ public class BooksController : ControllerBase
             return BadRequest(new { error = "Provide either FileId or FilePath" });
         }
 
+        // Only files inside an enabled library location or the quarantine may be
+        // linked: FilePath used to be taken as-is, so any file on the server could
+        // be recorded — and with Move=true, moved into the library. Archived
+        // files are inert until restored.
+        if (_assigner is null) return StatusCode(500, new { error = "File assigner unavailable." });
+        var (root, rootError) = await _assigner.ResolveDestinationRootAsync(sourcePath, ct);
+        if (root is null) return BadRequest(new { error = rootError });
+        if (ArchivePolicy.IsUnder(sourcePath, await ArchivePolicy.LoadLeafAsync(_db, ct)))
+            return BadRequest(new { error = "That file is archived — restore it first." });
+
         var finalPath = sourcePath;
         var moved = false;
 
-        if (body.Move)
+        if (body.Move && book.Author is not null)
         {
-            // Determine the author's canonical folder under the primary location
-            var primaryLocation = await _db.LibraryLocations
-                .AsNoTracking()
-                .Where(l => l.Enabled && l.IsPrimary)
-                .OrderBy(l => l.Id)
-                .FirstOrDefaultAsync(ct)
-                ?? await _db.LibraryLocations
-                    .AsNoTracking()
-                    .Where(l => l.Enabled)
-                    .OrderBy(l => l.Id)
-                    .FirstOrDefaultAsync(ct);
-
-            if (primaryLocation is not null)
+            // Same placement as every other assign path: <root>/<author's folder>/<file>,
+            // using the author's existing (sanitised) folder and a collision-free
+            // name. This used to build <primary>/<raw Author.Name>/<normalised
+            // title key>/ — a second, differently-named author folder with a
+            // lower-case "hobbit"-style subfolder — and threw if the name existed.
+            try
             {
-                var authorFolder = book.Author?.Name is string n
-                    ? Path.Combine(primaryLocation.Path, n)
-                    : primaryLocation.Path;
-                var destDir = Path.Combine(authorFolder, TitleNormalizer.Normalize(book.Title));
-                if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
-                var dest = Path.Combine(destDir, Path.GetFileName(sourcePath));
-                if (!dest.Equals(sourcePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    _fs.MoveFile(sourcePath, dest, overwrite: false);
-                    finalPath = dest;
-                    moved = true;
-                }
+                finalPath = await _assigner.MoveUntrackedPathToAuthorFolderAsync(sourcePath, root, null, book.Author, ct);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return StatusCode(500, new { error = $"Could not move the file: {ex.Message}" });
+            }
+            moved = !string.Equals(finalPath, sourcePath, StringComparison.Ordinal);
         }
+
+        var authorFolder = book.Author?.CalibreFolderName ?? book.Author?.Name;
 
         if (existingFile is not null)
         {
@@ -1635,7 +1632,8 @@ public class BooksController : ControllerBase
             if (moved)
             {
                 existingFile.FullPath = finalPath;
-                existingFile.AuthorFolder = book.Author?.Name ?? existingFile.AuthorFolder;
+                existingFile.AuthorFolder = authorFolder ?? existingFile.AuthorFolder;
+                existingFile.TitleFolder = Path.GetFileNameWithoutExtension(finalPath);
             }
         }
         else
@@ -1646,8 +1644,10 @@ public class BooksController : ControllerBase
                 AuthorId = book.AuthorId,
                 BookId = book.Id,
                 FullPath = finalPath,
-                AuthorFolder = book.Author?.Name ?? "",
-                TitleFolder = Path.GetDirectoryName(finalPath) ?? "",
+                AuthorFolder = authorFolder ?? "",
+                // The file's stem, like every other file row — this used to store
+                // the whole parent DIRECTORY path.
+                TitleFolder = Path.GetFileNameWithoutExtension(finalPath),
                 NormalizedTitle = TitleNormalizer.Normalize(book.Title),
                 ModifiedAt = System.IO.File.GetLastWriteTimeUtc(finalPath),
                 SizeBytes = new FileInfo(finalPath).Length,

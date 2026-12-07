@@ -68,7 +68,7 @@ and wishlist.
 | Recommendations | `/recommendations` | "Authors you might want to watch" — un-starred authors already in your catalogue ranked by how well their genres overlap the books you own, plus co-authors on series you own; one-click **★ Watch** promotes one onto the watchlist, or **✕ Not interested** dismisses one for good so it's never suggested again — a dismissed author shows an **Undo** banner on its author-detail page so the rejection is reversible. Backed by `GET /api/recommendations` (local data only, no OpenLibrary calls); reject/un-reject via `POST`/`DELETE /api/recommendations/{id}/reject` |
 | Series | `/series` | Hierarchical series tree with owned/total progress bars; create new series; inline edit of name, primary author, additional authors, parent series, and reading order position; deep-linkable via `?q=SeriesName` |
 | Series Completion | `/series-completion` | Series ranked by how close to complete you are (most-complete-but-unfinished first), each with an owned/total bar and a one-click **"Want N missing"** button that marks every not-owned volume in the series as Wanted. Optional "hide complete series" filter |
-| Collections | `/collections` | User-defined shelves (e.g. "To read 2026", "Favorites") that cut across authors/series — create / rename / delete, view a shelf's books. Books are added from the **shelf** button on any book row (author detail). Also shows **auto genre tags** derived from OpenLibrary subjects; clicking one opens `/genre/:genre`, a browse-by-genre book list (owned / missing filter; matches the whole tag, so "Fiction" does not pull in "Science fiction"). Genre tag counts are cached for 10 minutes |
+| Collections | `/collections` | User-defined shelves (e.g. "To read 2026", "Favorites") that cut across authors/series — create / rename / delete, view a shelf's books. Books are added from the **shelf** button on any book row (author detail). Also shows **auto genre tags** derived from OpenLibrary subjects; clicking one opens `/genre/:genre`, a browse-by-genre book list (owned / missing filter; matches the whole tag, so "Fiction" does not pull in "Science fiction"). Genre tag counts are cached for 10 minutes (one rebuild at a time; cleared early when the OpenLibrary metadata cache job backfills subjects) |
 | Stats | `/stats` | KPI cards, books-read-by-year chart, top genres, per-author coverage, file-format breakdown chart, files-acquired-by-month chart, plus **reading insights** (books read in the last 12 months, pace/month, owned-but-unread backlog, and years-to-clear-backlog at current pace) |
 | Duplicates | `/duplicates` | Books matched to more than one **real** local copy (a file, or a folder that actually holds an ebook — empty/stale title-folder rows are not counted). Each copy shows its integrity status (✓ ok / ✗ damaged / ? unchecked) and the **keeper is never a damaged copy** when a healthy one exists. Each copy also has an **Unlink** action (no confirm dialog) to detach a wrongly-matched file from the book (undo a false match) — the file stays on disk under its author, is marked `ManuallyUnmatched` so the classic sync matcher won't re-link it, and the exact (file, book) pair is **permanently blocked** (`BlockedBookLink` / `LinkBlocklist`) so *no* automated matching path or apply flow can ever re-add that specific wrong match either (`POST /api/books/files/{id}/unlink`) — see [Blocked book links](#blocked-book-links). A per-group **Unlink all** button (confirm dialog) covers the case where the *whole* group — keeper included, not just the extras — is a wrong match: one click detaches and blocks every copy in the group, reusing the same bulk `POST /api/books/duplicates/actions` endpoint as **Archive extras** / **Delete extras** (`action: "unlink"`) |
 | Damaged | `/damaged` | Ebook files the integrity job couldn't open/convert, or that have fewer than 20 pages — **grouped by book**, with NZB replacement-search links, per-book "add to Wanted" + "archive all bad copies", per-file preview/mark-OK/recheck/remove/restore-from-archive, an on-demand **Check now**, a **★ Starred authors only** filter (starred authors are flagged with a ★ on each group), and a **backlog gauge** ("⏳ N still to check") showing how many files still await an integrity check (raise *Max files per run* on Settings to clear it faster). See [Book integrity check](#book-integrity-check) |
@@ -111,7 +111,8 @@ author from the UI and add them — the sync then does the rest.
    **file ownership**: any Excluded author that real (non-archived, non
    folder-pointer) `LocalBookFile` rows are linked to is set back to Active, even
    when their name doesn't normalise to the folder (`Paula M Block` in
-   `/Paula M. Block/`).
+   `/Paula M. Block/`), and any author-blacklist entry matching such an
+   author's normalised name is removed.
 4. **Fetch author bio** — on the first refresh after an OL key is resolved, the
    author's bio is pulled from `/authors/{key}.json` and stored. Displayed on
    the author detail page.
@@ -728,8 +729,10 @@ fail the exclusion and the archived copy would keep showing as a duplicate.
 
 Finally, a scheduled **OpenLibrary metadata cache** job can backfill missing
 subjects and locally cache large cover images for existing works. Cached covers
-are written under `wwwroot/cached-covers/` and the corresponding `Book.CoverUrl`
-is pointed at that local file so the UI can keep rendering covers even when the
+are written to a `cached-covers` folder beside the library location (its parent +
+`cached-covers`, so it sits on the same writable mount; overridable in settings, and
+`wwwroot/cached-covers/` only when no library is configured), served from
+`/cached-covers/...`, and the corresponding `Book.CoverUrl` is pointed at that local file so the UI can keep rendering covers even when the
 remote OpenLibrary cover endpoint is slow or temporarily unavailable. A cover
 download that fails transiently (network error, timeout, 429/5xx) or can't be
 written to disk skips just that book and leaves it to be retried next run; only a
@@ -1790,9 +1793,13 @@ author, the row is only matched if that title is unique in the library;
 otherwise it is reported as unmatched rather than marking another author's
 book. Then it:
 
-- Sets **ReadStatus = Read** and **ReadAt** from the "Date Read" column for
-  rows on the `read` shelf.
-- Sets **ReadStatus = Reading** for rows on the `currently-reading` shelf.
+- Sets **ReadStatus = Read** for rows on the `read` shelf, and **ReadAt** from
+  the "Date Read" column when it has one. A row with no date leaves an existing
+  ReadAt alone.
+- Sets **ReadStatus = Reading** for rows on the `currently-reading` shelf,
+  unless the book is already Read in the library. A status is never lowered.
+  When several rows match the same book, the highest shelf wins (read >
+  currently-reading > to-read).
 - Sets **Wanted = true** for rows on the `to-read` shelf where the book is not
   yet owned.
 
@@ -1940,7 +1947,7 @@ extracts and stores book text, which is heavy.
   text, so it's fast on **any** SQL Server edition — no `LIKE '%…%'` table scan,
   no 504/timeout. The Search page shows which engine is active. (Switching engines
   or upgrading from an older build needs one **Clear index → Run indexing** to
-  build the word index.) Each hit comes back with a ~160-char snippet.
+  build the word index.) Each hit comes back with a ~160-char snippet, centred on the phrase or, failing that, the first query word. Only a ~400-char window around that word is read from SQL per hit, never the whole stored text.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
@@ -2296,6 +2303,15 @@ Hangfire dashboard at `/hangfire`.
 > (e.g. to debug only the server), build with `dotnet build /p:SkipSpa=true`
 > then `cd ../thelibrary.client && npm run dev` in a second terminal.
 
+> **Release builds rebuild the client into `wwwroot`.** `-c Release` runs `npm ci`
+> (only when `package-lock.json` is newer than `node_modules`), `npm run build`, and
+> replaces `TheLIbrary.Server/wwwroot` with `thelibrary.client/dist`, so a Release
+> publish always ships the current client. The `.esproj` project reference is
+> Debug-only; in Release it would publish `dist` a second time and fail with
+> "Conflicting assets with the same target path". The `Dockerfile` builds the client
+> in its own stage and copies `dist` into `wwwroot` *before* `dotnet publish`, so the
+> static-asset manifest and the precompressed `.gz`/`.br` files match what's served.
+
 ### 5. First sync — populate the catalog
 
 1. Open the app — you'll land on the empty **Authors** page.
@@ -2529,7 +2545,7 @@ as local time and show them an hour out during BST.
 | GET    | `/api/books/missing` | Unowned books from starred authors (includes Wanted, Subjects, Series) |
 | GET    | `/api/books/missing/export` | CSV download of the full missing-works list |
 | GET    | `/api/books/{id}/file-candidates` | Up to 20 fuzzy-scored file candidates for a missing book — author's unmatched `LocalBookFile` records first, then files in the `__unknown` quarantine folder(s) |
-| POST   | `/api/books/{id}/link-file` | Link a candidate file to a book (by `FileId` or raw `FilePath`); optionally move the file into the author's library folder (`Move: true`) |
+| POST   | `/api/books/{id}/link-file` | Link a candidate file to a book (by `FileId` or raw `FilePath`); optionally move the file into the author's library folder (`Move: true`). The file must be inside an enabled library location or the quarantine, and not archived. A move goes to `<location>/<author's existing folder>/<file>` with a collision-free name, the same placement as the other assign actions |
 | GET    | `/api/books/recent-releases` | Works published in the last 5 years (starred authors) |
 | GET    | `/api/books/recent-releases/all` | Works published in the last 5 years (all authors) |
 | GET    | `/api/books/duplicates` | Books matched to more than one local file folder |
@@ -2587,7 +2603,7 @@ as local time and show them an hour out during BST.
 | GET    | `/api/untracked/contents` | List files and subfolders inside a single unclaimed / unknown author folder, used by the Untracked browse pane |
 | GET    | `/api/untracked/preview?format=` | Stream an EPUB / PDF / TXT file from inside the quarantine bucket for the in-browser preview modal |
 | POST   | `/api/untracked/match-openlibrary` | Match a single file or sub-folder inside the browse pane to an OpenLibrary work, creating the author if needed and moving the file onto disk. The destination is resolved from the file's current location to a real **library location** (primary/first enabled as a fallback) — never the quarantine path, so matching an item out of a custom `__unknown` folder files it under the author's library folder instead of burying it in a subfolder inside `__unknown` |
-| DELETE | `/api/untracked` | Delete a file or folder under the unclaimed / unknown bucket from disk and prune matching `LocalBookFile` rows. The Untracked page only asks for confirmation when the deletion is big (> 100 items) or of unknown size (an uncounted sub-folder); single files and small folders delete without a popup |
+| DELETE | `/api/untracked` | Delete a file or folder under the unclaimed / unknown bucket from disk and prune matching `LocalBookFile` rows. The Untracked page only asks for confirmation when the deletion is big (> 100 items) or of unknown size (an uncounted sub-folder); single files and small folders delete without a popup. `folder` must be a single folder name (no `/`, `\`, `.` or `..`) and `path` must stay inside it; anything else is a 404, so a bad request can never resolve to the library root |
 
 ### Locations, settings, and ignored folders
 

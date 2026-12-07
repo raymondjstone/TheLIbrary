@@ -27,6 +27,18 @@ public static class FsPath
             return false;
         }
     }
+
+    // True when `path` is `root` itself or inside it, at a separator boundary:
+    // "/Books/Collection2/x" is NOT under "/Books/Collection". Case-insensitive
+    // (the share is), either separator style. A bare StartsWith(root) got this wrong.
+    public static bool IsUnderOrEqual(string? path, string? root)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(root)) return false;
+        var r = root.TrimEnd('/', '\\');
+        if (r.Length == 0) return false;
+        if (!path.StartsWith(r, StringComparison.OrdinalIgnoreCase)) return false;
+        return path.Length == r.Length || path[r.Length] == '/' || path[r.Length] == '\\';
+    }
 }
 
 public interface IFileSystem

@@ -23,6 +23,10 @@ public class CollectionsController : ControllerBase
     // so the in-memory aggregate stays and its result is cached instead —
     // genre totals drift slowly, a few minutes stale is fine.
     private static readonly TimeSpan GenreCacheTtl = TimeSpan.FromMinutes(10);
+    internal const string GenreCacheKey = "collections:genres";
+    // GetOrCreateAsync doesn't serialise its factory: concurrent misses each ran
+    // the ~17s aggregate. One rebuild at a time; latecomers reuse its result.
+    private static readonly SemaphoreSlim GenreBuildLock = new(1, 1);
 
     public sealed record CollectionSummary(int Id, string Name, int BookCount, DateTime CreatedAt);
     public sealed record BookRow(
@@ -129,11 +133,20 @@ public class CollectionsController : ControllerBase
     public async Task<IReadOnlyList<GenreTag>> Genres(CancellationToken ct)
     {
         if (_cache is null) return await ComputeGenresAsync(ct);
-        return (await _cache.GetOrCreateAsync("collections:genres", e =>
+        if (_cache.TryGetValue(GenreCacheKey, out IReadOnlyList<GenreTag>? hit) && hit is not null) return hit;
+
+        await GenreBuildLock.WaitAsync(ct);
+        try
         {
-            e.AbsoluteExpirationRelativeToNow = GenreCacheTtl;
-            return ComputeGenresAsync(ct);
-        }))!;
+            if (_cache.TryGetValue(GenreCacheKey, out hit) && hit is not null) return hit;
+            var built = await ComputeGenresAsync(ct);
+            _cache.Set(GenreCacheKey, built, GenreCacheTtl);
+            return built;
+        }
+        finally
+        {
+            GenreBuildLock.Release();
+        }
     }
 
     private async Task<IReadOnlyList<GenreTag>> ComputeGenresAsync(CancellationToken ct)
@@ -170,7 +183,10 @@ public class CollectionsController : ControllerBase
         // string.Contains also escapes LIKE wildcards in the tag ('_', '%').
         var delimited = ";" + genre.Trim() + ";";
         var rows = await _db.Books.AsNoTracking()
-            .Where(b => !b.Suppressed && b.Subjects != null && (";" + b.Subjects + ";").Contains(delimited))
+            // Replace(): the genre counts trim each tag, so a "a; b" row (older or
+            // restored data) counts toward "b" — match it here too.
+            .Where(b => !b.Suppressed && b.Subjects != null
+                && (";" + b.Subjects.Replace("; ", ";").Replace(" ;", ";") + ";").Contains(delimited))
             .OrderByDescending(b => b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any())
             .ThenByDescending(b => b.FirstPublishYear)
             .ThenBy(b => b.Title)

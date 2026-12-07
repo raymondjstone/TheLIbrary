@@ -280,7 +280,6 @@ public sealed class SyncService
         var stuck = await db.Authors
             .Where(a => a.Status == AuthorStatus.Excluded && heldFiles.Any(f => f.AuthorId == a.Id))
             .ToListAsync(ct);
-        if (stuck.Count == 0) return 0;
 
         foreach (var a in stuck)
         {
@@ -288,7 +287,28 @@ public sealed class SyncService
             a.ExclusionReason = null;
             log.LogInformation("Un-excluded '{Name}' (#{Id}) — files linked to this author are on disk", a.Name, a.Id);
         }
-        await db.SaveChangesAsync(ct);
+
+        // Same rule for the blacklist: finding an author's files un-blacklists
+        // them. The folder pass only clears entries by FOLDER name, so the same
+        // name mismatches that left authors Excluded left them blacklisted too.
+        var blacklist = await db.AuthorBlacklist.ToListAsync(ct);
+        var unblacklisted = 0;
+        if (blacklist.Count > 0)
+        {
+            var heldNames = (await db.Authors
+                    .Where(a => heldFiles.Any(f => f.AuthorId == a.Id))
+                    .Select(a => a.Name)
+                    .ToListAsync(ct))
+                .Select(TitleNormalizer.NormalizeAuthor)
+                .ToHashSet(StringComparer.Ordinal);
+            var clear = blacklist.Where(b => heldNames.Contains(b.NormalizedName)).ToList();
+            foreach (var b in clear)
+                log.LogInformation("Un-blacklisted '{Name}' — files linked to this author are on disk", b.Name);
+            db.AuthorBlacklist.RemoveRange(clear);
+            unblacklisted = clear.Count;
+        }
+
+        if (stuck.Count > 0 || unblacklisted > 0) await db.SaveChangesAsync(ct);
         return stuck.Count;
     }
 
@@ -333,8 +353,18 @@ public sealed class SyncService
                 flattenedFiles, flattenedFolders);
         // Carry each moved file's scan / integrity / full-text rows to its new
         // path; otherwise they're orphaned and the file is re-scanned (and
-        // re-sent to the LLM) as if new.
-        await QuarantinePathRewriter.ApplyAsync(db, rewrites, ct);
+        // re-sent to the LLM) as if new. Best-effort: the files have already
+        // moved, so a failure here must not fail the whole sync — the worst case
+        // is the old behaviour (orphans pruned, file re-scanned).
+        try
+        {
+            await QuarantinePathRewriter.ApplyAsync(db, rewrites, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "Sync: could not carry scan/check/index rows for {Count} flattened file(s)", rewrites.Count);
+            db.ChangeTracker.Clear();
+        }
     }
 
     private bool MoveToUnknown(string locationPath, string folderName, string unknownRoot)

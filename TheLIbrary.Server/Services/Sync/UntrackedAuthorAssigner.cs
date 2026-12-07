@@ -360,14 +360,11 @@ public sealed class UntrackedAuthorAssigner
     {
         var locations = await _db.LibraryLocations.AsNoTracking().Where(l => l.Enabled).ToListAsync(ct);
         var roots = locations.Select(l => l.Path).ToList();
-        var root = roots.FirstOrDefault(r => sourcePath.StartsWith(
-            r.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
+        var root = roots.FirstOrDefault(r => FsPath.IsUnderOrEqual(sourcePath, r));
         if (root is not null) return (root, null);
 
         var customUnknown = await UnknownFolderResolver.GetCustomPathAsync(_db, ct);
-        var isUnderCustom = customUnknown is not null && sourcePath.StartsWith(
-            customUnknown.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
+        var isUnderCustom = customUnknown is not null && FsPath.IsUnderOrEqual(sourcePath, customUnknown);
         if (!isUnderCustom)
             return (null, "File is outside all enabled library locations.");
 

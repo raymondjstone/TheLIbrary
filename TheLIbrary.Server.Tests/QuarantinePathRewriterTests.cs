@@ -33,4 +33,25 @@ public class QuarantinePathRewriterTests
         Assert.Equal(newPath, (await db.UnknownFileChecks.SingleAsync()).FullPath);
         Assert.Equal(newPath, (await db.BookTextIndexes.SingleAsync()).FullPath);
     }
+
+    [Fact]
+    public async Task Stale_Row_At_Destination_Is_Replaced_Not_A_Unique_Clash()
+    {
+        await using var db = new LibraryDbContext(new DbContextOptionsBuilder<LibraryDbContext>()
+            .UseInMemoryDatabase($"qrewrite-{Guid.NewGuid():N}").Options);
+        const string oldPath = "/Books/Collection/__unknown/Some Folder/book.epub";
+        const string newPath = "/Books/Collection/__unknown/book.epub";
+        db.BookTextIndexes.AddRange(
+            new BookTextIndex { Id = 1, FullPath = oldPath, Title = "moving", Content = "c" },
+            new BookTextIndex { Id = 2, FullPath = newPath, Title = "stale", Content = "c" });
+        await db.SaveChangesAsync();
+
+        var changed = await QuarantinePathRewriter.ApplyAsync(db,
+            new Dictionary<string, string> { [oldPath] = newPath }, default);
+
+        Assert.Equal(1, changed);
+        var only = await db.BookTextIndexes.SingleAsync();
+        Assert.Equal(1, only.Id);
+        Assert.Equal(newPath, only.FullPath);
+    }
 }

@@ -86,7 +86,15 @@ public class SchedulesController : ControllerBase
                 // Hangfire reports TotalDuration (latency + performance) in
                 // MILLISECONDS. Treating it as seconds showed a 47s sync as a
                 // 13-hour run and back-dated its start time by the same amount.
-                double? dur = job.TotalDuration / 1000.0;
+                // TotalDuration also includes queue latency (time spent waiting for
+                // the single worker), which back-dated the start. The succeeded
+                // state's PerformanceDuration is the actual run time; fall back to
+                // TotalDuration when it's absent.
+                long? perfMs = job.StateData is not null
+                    && job.StateData.TryGetValue("PerformanceDuration", out var perf)
+                    && long.TryParse(perf, System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : null;
+                double? dur = (perfMs ?? job.TotalDuration) / 1000.0;
                 var finished = AsUtc(job.SucceededAt);
                 results.Add(new JobRunDto("Succeeded",
                     finished?.AddSeconds(-(dur ?? 0)),

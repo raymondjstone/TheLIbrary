@@ -446,12 +446,24 @@ public sealed class FullTextSearchService
         if (source.HasValue)
             baseQuery = baseQuery.Where(ix => ix.Source == source.Value);
 
+        // Only a window of the stored text comes back, cut in SQL around the
+        // first query word. Selecting ix.Content pulled every hit's whole text
+        // (up to MaxCharsPerBook = 200k chars each, ~24 MB for 60 hits) across
+        // the wire just to show a 160-char snippet.
+        var anchor = System.Text.RegularExpressions.Regex.Split(q, @"\W+").FirstOrDefault(w => w.Length > 0) ?? q;
         var rows = await baseQuery
             .OrderBy(ix => ix.Source).ThenBy(ix => ix.Title)
             .Take(limit)
             .Select(ix => new
             {
-                ix.BookId, ix.AuthorId, ix.Source, ix.FullPath, ix.Content,
+                ix.BookId, ix.AuthorId, ix.Source, ix.FullPath,
+                WinStart = ix.Content.IndexOf(anchor) > SnippetLead ? ix.Content.IndexOf(anchor) - SnippetLead : 0,
+                ContentLength = ix.Content.Length,
+                Window = ix.Content.IndexOf(anchor) > SnippetLead
+                    ? ix.Content.Substring(ix.Content.IndexOf(anchor) - SnippetLead,
+                        ix.Content.Length - (ix.Content.IndexOf(anchor) - SnippetLead) < SnippetWindow
+                            ? ix.Content.Length - (ix.Content.IndexOf(anchor) - SnippetLead) : SnippetWindow)
+                    : ix.Content.Substring(0, ix.Content.Length < SnippetWindow ? ix.Content.Length : SnippetWindow),
                 Title = ix.BookId != null ? ix.Book!.Title : ix.Title,
                 BookAuthorName = ix.BookId != null && ix.Book!.Author != null ? ix.Book.Author.Name : null,
                 FirstPublishYear = ix.BookId != null ? ix.Book!.FirstPublishYear : null,
@@ -472,7 +484,8 @@ public sealed class FullTextSearchService
             r.BookId, r.AuthorId, r.Title,
             r.BookAuthorName ?? (r.AuthorId != null && authorNames.TryGetValue(r.AuthorId.Value, out var an) ? an : null),
             r.FirstPublishYear, r.CoverId, r.Owned, r.Source.ToString(),
-            Path.GetFileName(r.FullPath), Snippet(r.Content, q))).ToList();
+            Path.GetFileName(r.FullPath),
+            Snippet(r.Window, q, anchor, r.WinStart > 0, r.WinStart + r.Window.Length < r.ContentLength))).ToList();
         return new SearchResponse(true, q, hits);
     }
 
@@ -499,14 +512,24 @@ public sealed class FullTextSearchService
         return sb.ToString();
     }
 
-    private static string Snippet(string content, string q)
+    private const int SnippetLead = 120;    // chars kept before the anchor word
+    private const int SnippetWindow = 400;  // chars fetched from SQL per hit
+
+    // `window` is a slice of the stored text; moreBefore/moreAfter say whether
+    // the full text continues past it. Centres on the whole phrase when it's
+    // present, else on the first query word — the words of a multi-word query
+    // needn't be adjacent, so matching only the phrase often missed and the
+    // snippet fell back to the opening of the book.
+    internal static string Snippet(string window, string q, string anchor, bool moreBefore, bool moreAfter)
     {
-        if (string.IsNullOrEmpty(content)) return "";
-        var idx = content.IndexOf(q, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return content.Length <= 160 ? content : content[..160] + "…";
+        if (string.IsNullOrEmpty(window)) return "";
+        var hitLen = q.Length;
+        var idx = window.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) { idx = window.IndexOf(anchor, StringComparison.OrdinalIgnoreCase); hitLen = anchor.Length; }
+        if (idx < 0) return window.Length <= 160 ? window : window[..160] + "…";
         var start = Math.Max(0, idx - 70);
-        var end = Math.Min(content.Length, idx + q.Length + 70);
-        var slice = content[start..end].Replace('\n', ' ').Replace('\r', ' ').Trim();
-        return (start > 0 ? "…" : "") + slice + (end < content.Length ? "…" : "");
+        var end = Math.Min(window.Length, idx + hitLen + 70);
+        var slice = window[start..end].Replace('\n', ' ').Replace('\r', ' ').Trim();
+        return (start > 0 || moreBefore ? "…" : "") + slice + (end < window.Length || moreAfter ? "…" : "");
     }
 }

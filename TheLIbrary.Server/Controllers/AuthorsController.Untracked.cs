@@ -716,7 +716,7 @@ public partial class AuthorsController
             {
                 foreach (var (unknownRoot, _) in scanRoots)
                 {
-                    if (f.FullPath.StartsWith(unknownRoot, StringComparison.OrdinalIgnoreCase))
+                    if (FsPath.IsUnderOrEqual(f.FullPath, unknownRoot))
                     {
                         var rel = f.FullPath.Substring(unknownRoot.Length).TrimStart(Path.DirectorySeparatorChar, '/');
                         var slash = rel.IndexOfAny(new[] { Path.DirectorySeparatorChar, '/' });
