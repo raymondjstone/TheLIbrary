@@ -439,6 +439,10 @@ public sealed class SyncService
         // on the first sync after the series organizer has moved the files.
         foreach (var lbf in existingList)
         {
+            // A row ending in an ebook extension is a file, not a folder pointer:
+            // skip the stat. This loop used to hit the library mount once per row
+            // (~250k Directory.Exists calls every hourly sync) to find ~150 folders.
+            if (CalibreScanner.EbookExtensions.Contains(Path.GetExtension(lbf.FullPath))) continue;
             if (!Directory.Exists(lbf.FullPath)) continue;
             var primary = PrimaryEbookInFolder(lbf.FullPath);
             if (primary is not null)
