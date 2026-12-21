@@ -13,7 +13,7 @@ export default function LinkAuthorDialog({ currentAuthorId, onLinked, onClose })
     const [saving, setSaving] = useState(false)
 
     useEffect(() => {
-        fetch('/api/authors')
+        fetch('/api/authors/names')
             .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
             .then(rows => setAuthors(rows))
             .catch(e => { setError(String(e)); setAuthors([]) })

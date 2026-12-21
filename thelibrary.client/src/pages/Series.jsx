@@ -123,7 +123,7 @@ function SeriesCreateForm({ allSeries, onSave, onCancel }) {
     const [error, setError] = useState(null)
 
     useEffect(() => {
-        fetch('/api/authors')
+        fetch('/api/authors/names')
             .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
             .then(setAuthors)
             .catch(e => setError(String(e)))
@@ -213,7 +213,7 @@ function SeriesEditForm({ series, allSeries, onSave, onCancel }) {
     const [error, setError] = useState(null)
 
     useEffect(() => {
-        fetch('/api/authors')
+        fetch('/api/authors/names')
             .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
             .then(data => setAuthors(data))
             .catch(e => setError(String(e)))

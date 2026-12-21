@@ -261,6 +261,26 @@ public class AuthorsControllerIntegrationTests
     }
 
     [Fact]
+    public async Task Names_Lists_The_Same_Authors_As_The_Main_List()
+    {
+        using var factory = new LibraryApiFactory();
+        await SeedAsync(factory, db =>
+        {
+            db.Authors.Add(new Author { Id = 1, Name = "Canon Writer" });
+            db.Authors.Add(new Author { Id = 2, Name = "Folded Duplicate", LinkedToAuthorId = 1 });           // hidden
+            db.Authors.Add(new Author { Id = 3, Name = "Pen Name", LinkedToAuthorId = 1, IsPenName = true }); // shown
+        });
+        using var client = factory.CreateClient();
+
+        // Same filter as List() (whose raw-SQL stats can't run on the in-memory
+        // provider): non-pen-name duplicates hidden, pen names kept.
+        var names = await client.GetFromJsonAsync<List<AuthorsController.AuthorNameItem>>("/api/authors/names");
+
+        Assert.Equal(new[] { (1, "Canon Writer"), (3, "Pen Name") },
+            names!.Select(n => (n.Id, n.Name)).OrderBy(x => x.Item1));
+    }
+
+    [Fact]
     public async Task Linking_A_Similar_Author_Makes_This_Author_The_Canonical()
     {
         using var factory = new LibraryApiFactory();

@@ -2511,6 +2511,7 @@ as local time and show them an hour out during BST.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET    | `/api/authors` | List tracked authors |
+| GET    | `/api/authors/names` | Id + name of the same authors, without the per-author book counts — what the author pickers (book edit, link author, series, physical unmatched) load |
 | POST   | `/api/authors` | Add an author to the watchlist from an OL key |
 | POST   | `/api/authors/bulk-status` | Bulk set status (Active / Pending / Excluded) for a list of authors |
 | POST   | `/api/authors/{id}/merge` | Merge a source author into a target — reassigns all books and local files, then deletes the source |

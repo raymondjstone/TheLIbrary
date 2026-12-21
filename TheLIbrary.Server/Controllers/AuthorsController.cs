@@ -164,6 +164,18 @@ public partial class AuthorsController : ControllerBase
         }).ToList();
     }
 
+    public sealed record AuthorNameItem(int Id, string Name);
+
+    // Id + name only, for author pickers: the same rows as List() without its
+    // whole-catalogue book aggregate. List() is ~42 MB of JSON and ~1.5 s of
+    // server time on the live data; the pickers only ever read id and name.
+    [HttpGet("names")]
+    public async Task<IReadOnlyList<AuthorNameItem>> Names(CancellationToken ct) =>
+        await _db.Authors.AsNoTracking()
+            .Where(a => a.LinkedToAuthorId == null || a.IsPenName)
+            .Select(a => new AuthorNameItem(a.Id, a.Name))
+            .ToListAsync(ct);
+
     public sealed record StarredAuthorRow(
         int Id, string Name, int Priority,
         int BookCount, int EbookCount,

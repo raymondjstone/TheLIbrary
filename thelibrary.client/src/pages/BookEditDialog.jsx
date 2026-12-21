@@ -20,7 +20,7 @@ export default function BookEditDialog({ book, onSaved, onClose }) {
     const [error, setError] = useState(null)
 
     useEffect(() => {
-        fetch('/api/authors')
+        fetch('/api/authors/names')
             .then(r => r.ok ? r.json() : [])
             .then(list => setAuthors((list ?? [])
                 .map(a => ({ id: a.id, name: a.name }))

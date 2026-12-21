@@ -438,7 +438,7 @@ export default function PhysicalUnmatched() {
     // Eligible authors for the resolve picker — /api/authors already excludes
     // non-pen-name linked children, exactly the set new books may belong to.
     useEffect(() => {
-        fetch('/api/authors')
+        fetch('/api/authors/names')
             .then(r => r.ok ? r.json() : [])
             .then(list => setAuthors(
                 (list ?? [])
