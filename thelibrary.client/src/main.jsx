@@ -4,38 +4,14 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import './index.css'
 import Layout from './Layout.jsx'
 import Home from './pages/Home.jsx'
-import Authors from './pages/Authors.jsx'
-import { AuthorDetailRoute } from './pages/AuthorDetail.jsx'
-import RecentReleases from './pages/RecentReleases.jsx'
-import AllRecentReleases from './pages/AllRecentReleases.jsx'
-import MissingWorks from './pages/MissingWorks.jsx'
-import StarredAuthors from './pages/StarredAuthors.jsx'
-import Recommendations from './pages/Recommendations.jsx'
-import Sync from './pages/Sync.jsx'
-import Schedules from './pages/Schedules.jsx'
-import Settings from './pages/Settings.jsx'
-import Untracked from './pages/Untracked.jsx'
-import Stats from './pages/Stats.jsx'
-import Duplicates from './pages/Duplicates.jsx'
-import Series from './pages/Series.jsx'
-import SeriesCompletion from './pages/SeriesCompletion.jsx'
-import Collections from './pages/Collections.jsx'
-import Genre from './pages/Genre.jsx'
-import Search from './pages/Search.jsx'
-import TitleSearch from './pages/TitleSearch.jsx'
-import Health from './pages/Health.jsx'
-import Wanted from './pages/Wanted.jsx'
-import PhysicalUnmatched from './pages/PhysicalUnmatched.jsx'
-import PhysicalOnly from './pages/PhysicalOnly.jsx'
-import UpNext from './pages/UpNext.jsx'
-import Activity from './pages/Activity.jsx'
-import ManualBooks from './pages/ManualBooks.jsx'
-import ForeignTitles from './pages/ForeignTitles.jsx'
-import UnknownFiles from './pages/UnknownFiles.jsx'
-import ArchivedFiles from './pages/ArchivedFiles.jsx'
-import Damaged from './pages/Damaged.jsx'
-import IdentifiedBooks from './pages/IdentifiedBooks.jsx'
-import StalledAuthors from './pages/StalledAuthors.jsx'
+import {
+    Authors, AuthorDetailRoute, RecentReleases, AllRecentReleases, MissingWorks, StarredAuthors,
+    Recommendations, Sync, Schedules, Settings, Untracked, Stats,
+    Duplicates, Series, SeriesCompletion, Collections, Genre, Search,
+    TitleSearch, Health, Wanted, PhysicalUnmatched, PhysicalOnly, UpNext,
+    Activity, ManualBooks, ForeignTitles, UnknownFiles, ArchivedFiles, Damaged,
+    IdentifiedBooks, StalledAuthors,
+} from './lazyPages.js'
 
 createRoot(document.getElementById('root')).render(
     <StrictMode>

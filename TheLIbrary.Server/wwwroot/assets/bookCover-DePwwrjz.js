@@ -1,0 +1,1 @@
+function e(e,t=`S`){return e?.coverUrl?e.coverUrl:e?.coverId?`https://covers.openlibrary.org/b/id/${e.coverId}-${t}.jpg`:null}export{e as t};

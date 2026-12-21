@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Link, Outlet } from 'react-router-dom'
 import './App.css'
 import CoverHoverLayer from './components/CoverHoverLayer.jsx'
@@ -69,7 +69,7 @@ export default function Layout() {
                     {version || ' '}
                 </div>
             </header>
-            <main><Outlet /></main>
+            <main><Suspense fallback={<p className="muted">Loading…</p>}><Outlet /></Suspense></main>
         </div>
     )
 }
