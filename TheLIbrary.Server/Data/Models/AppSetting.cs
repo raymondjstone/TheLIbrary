@@ -200,4 +200,8 @@ public static class AppSettingKeys
     // How many scan rows the "Review unapplicable scans" job processes per run.
     // Unset/invalid = ReviewUnapplicableScansService.MaxPerRun.
     public const string ReviewUnapplicableScansMaxPerRun = "ReviewUnapplicableScansMaxPerRun";
+    // Last BookContentScans.Id the review-unapplicable-scans job checked; the next
+    // run continues after it (wrapping to 0 at the end) so rows it leaves alone
+    // don't pin it to the same first batch forever.
+    public const string ReviewUnapplicableScansCursor = "ReviewUnapplicableScansCursor";
 }

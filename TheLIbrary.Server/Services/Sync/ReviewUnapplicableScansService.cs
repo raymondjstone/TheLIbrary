@@ -82,14 +82,55 @@ public sealed class ReviewUnapplicableScansService
 
         _log.LogInformation("Review unapplicable scans: looking for candidates (max {Max})", maxPerRun);
 
+        // Rotate through the eligible rows. Rows this job leaves alone (waiting on
+        // the ISBN resolver, or matching a known book for apply-all) are not
+        // marked reviewed, so always taking the FIRST maxPerRun by id re-checked
+        // the same batch every run and never reached the rest (production: 71k
+        // eligible, the same 500 re-checked hourly, nothing dismissed for days).
+        var cursorRow = await db.AppSettings
+            .FirstOrDefaultAsync(s => s.Key == AppSettingKeys.ReviewUnapplicableScansCursor, ct);
+        var cursor = int.TryParse(cursorRow?.Value, out var cv) && cv > 0 ? cv : 0;
         var candidates = await EligibleScans(db)
+            .Where(c => c.Id > cursor)
             .OrderBy(c => c.Id)
             .Take(maxPerRun)
             .ToListAsync(ct);
+        // A short batch means the end was reached: start from the top next run.
+        var nextCursor = candidates.Count < maxPerRun ? 0 : candidates[^1].Id;
+
+        // Load the batch's files, authors and cached ISBN resolutions up front —
+        // this loop used to issue 3+ single-row queries per candidate.
+        var paths = candidates.Select(c => c.FullPath).Distinct().ToList();
+        var fileByPath = new Dictionary<string, LocalBookFile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in paths.Chunk(500))
+        {
+            var cp = chunk.ToList();
+            foreach (var f in await db.LocalBookFiles.AsNoTracking().Where(f => cp.Contains(f.FullPath)).ToListAsync(ct))
+                fileByPath.TryAdd(f.FullPath, f);
+        }
+        var authorIds = fileByPath.Values.Where(f => f.AuthorId != null).Select(f => f.AuthorId!.Value).Distinct().ToList();
+        var authorById = new Dictionary<int, Author>();
+        foreach (var chunk in authorIds.Chunk(500))
+        {
+            var ci = chunk.ToList();
+            foreach (var a in await db.Authors.AsNoTracking().Where(a => ci.Contains(a.Id)).ToListAsync(ct))
+                authorById[a.Id] = a;
+        }
+        var isbnKeys = candidates.Select(c => IsbnResolution.IsbnKey(c.Isbn)).Where(k => k is not null).Select(k => k!).Distinct().ToList();
+        var resolutionByIsbn = new Dictionary<string, IsbnResolution>(StringComparer.Ordinal);
+        foreach (var chunk in isbnKeys.Chunk(500))
+        {
+            var ck = chunk.ToList();
+            foreach (var r in await db.IsbnResolutions.AsNoTracking().Where(r => ck.Contains(r.Isbn)).ToListAsync(ct))
+                resolutionByIsbn[r.Isbn] = r;
+        }
 
         _log.LogInformation("Review unapplicable scans: found {Count} candidates", candidates.Count);
         _currentMessage = $"Found {candidates.Count} candidates to check";
 
+        // No ChangeTracker.Clear() in this loop: it detached every remaining
+        // candidate, so after the first dismissal of a run the later
+        // `scan.Reviewed = true` changes were silently never saved.
         int reviewed = 0;
         for (var i = 0; i < candidates.Count; i++)
         {
@@ -97,7 +138,7 @@ public sealed class ReviewUnapplicableScansService
             var scan = candidates[i];
             _currentMessage = $"Checking scan {i + 1}/{candidates.Count}";
 
-            var file = await db.LocalBookFiles.FirstOrDefaultAsync(f => f.FullPath == scan.FullPath, ct);
+            fileByPath.TryGetValue(scan.FullPath, out var file);
             if (file is null || file.BookId is not null || file.AuthorId is null)
             {
                 scan.Reviewed = true; // file state changed, mark as reviewed anyway
@@ -106,11 +147,10 @@ public sealed class ReviewUnapplicableScansService
                     source: "review-unapplicable-scans");
                 reviewed++;
                 await db.SaveChangesAsync(ct);
-                db.ChangeTracker.Clear();
                 continue;
             }
 
-            var author = await db.Authors.FirstOrDefaultAsync(a => a.Id == file.AuthorId, ct);
+            authorById.TryGetValue(file.AuthorId.Value, out var author);
             if (author is null)
             {
                 scan.Reviewed = true;
@@ -119,7 +159,6 @@ public sealed class ReviewUnapplicableScansService
                     source: "review-unapplicable-scans");
                 reviewed++;
                 await db.SaveChangesAsync(ct);
-                db.ChangeTracker.Clear();
                 continue;
             }
 
@@ -131,7 +170,7 @@ public sealed class ReviewUnapplicableScansService
             var isbnKey = IsbnResolution.IsbnKey(scan.Isbn);
             if (isbnKey is not null)
             {
-                var resolution = await db.IsbnResolutions.AsNoTracking().FirstOrDefaultAsync(r => r.Isbn == isbnKey, ct);
+                resolutionByIsbn.TryGetValue(isbnKey, out var resolution);
                 if (resolution is null)
                 {
                     continue; // not yet attempted — wait for the resolver, don't dismiss
@@ -170,8 +209,16 @@ public sealed class ReviewUnapplicableScansService
             reviewed++;
 
             await db.SaveChangesAsync(ct);
-            db.ChangeTracker.Clear();
         }
+
+        // Persist where to continue from (fresh lookup: the loop clears the tracker).
+        var cursorSetting = await db.AppSettings
+            .FirstOrDefaultAsync(s => s.Key == AppSettingKeys.ReviewUnapplicableScansCursor, ct);
+        if (cursorSetting is null)
+            db.AppSettings.Add(new AppSetting { Key = AppSettingKeys.ReviewUnapplicableScansCursor, Value = nextCursor.ToString() });
+        else
+            cursorSetting.Value = nextCursor.ToString();
+        await db.SaveChangesAsync(ct);
 
         var remaining = await EligibleScans(db).CountAsync(ct);
 
