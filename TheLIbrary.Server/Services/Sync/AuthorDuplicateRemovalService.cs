@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TheLibrary.Server.Data;
+using TheLibrary.Server.Services.IO;
 using TheLibrary.Server.Services.Scheduling;
 
 namespace TheLibrary.Server.Services.Sync;
@@ -264,7 +265,7 @@ public sealed class AuthorDuplicateRemovalService
     private static string? AuthorFolderDir(string fullPath, IReadOnlyList<string> roots)
     {
         if (string.IsNullOrWhiteSpace(fullPath)) return null;
-        var root = roots.FirstOrDefault(r => fullPath.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+        var root = roots.FirstOrDefault(r => FsPath.IsUnderOrEqual(fullPath, r));
         if (root is null) return null;
         var rel = fullPath[root.Length..].TrimStart('\\', '/');
         var sep = rel.IndexOfAny(new[] { '\\', '/' });

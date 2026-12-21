@@ -290,7 +290,7 @@ public sealed class AuthorFolderDisambiguatorService
         if (string.IsNullOrWhiteSpace(file.FullPath)) return;
 
         var location = locations.FirstOrDefault(l =>
-            file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            FsPath.IsUnderOrEqual(file.FullPath, l));
         if (location is null) return;
 
         var libRoot = location.TrimEnd('\\', '/');

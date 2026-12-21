@@ -2545,11 +2545,11 @@ as local time and show them an hour out during BST.
 | GET    | `/api/books/missing` | Unowned books from starred authors (includes Wanted, Subjects, Series) |
 | GET    | `/api/books/missing/export` | CSV download of the full missing-works list |
 | GET    | `/api/books/{id}/file-candidates` | Up to 20 fuzzy-scored file candidates for a missing book — author's unmatched `LocalBookFile` records first, then files in the `__unknown` quarantine folder(s) |
-| POST   | `/api/books/{id}/link-file` | Link a candidate file to a book (by `FileId` or raw `FilePath`); optionally move the file into the author's library folder (`Move: true`). The file must be inside an enabled library location or the quarantine, and not archived. A move goes to `<location>/<author's existing folder>/<file>` with a collision-free name, the same placement as the other assign actions |
+| POST   | `/api/books/{id}/link-file` | Link a candidate file to a book (by `FileId` or raw `FilePath`); optionally move the file into the author's library folder (`Move: true`). The file must be inside an enabled library location or the quarantine, and not archived; a path with `.`/`..` segments is refused. A move goes to `<location>/<author's existing folder>/<file>` with a collision-free name, the same placement as the other assign actions |
 | GET    | `/api/books/recent-releases` | Works published in the last 5 years (starred authors) |
 | GET    | `/api/books/recent-releases/all` | Works published in the last 5 years (all authors) |
 | GET    | `/api/books/duplicates` | Books matched to more than one local file folder |
-| POST   | `/api/books/duplicates/actions` | Archive or delete selected duplicate files from disk |
+| POST   | `/api/books/duplicates/actions` | Archive or delete selected duplicate files from disk. An `archiveFolderName` override follows the same rules as the archive-folder setting (a folder name or an absolute path, no `..`) |
 | GET    | `/api/books/genres` | All distinct subject tags sorted by frequency |
 | GET    | `/api/books/series` | All series with book lists, owned counts, and primary author |
 | PUT    | `/api/books/{id}/series` | Set or clear a book's series name and position |
@@ -2598,7 +2598,7 @@ as local time and show them an hour out during BST.
 | DELETE | `/api/unclaimed/all` | Move all unclaimed folders back to incoming |
 | GET    | `/api/unknown-folders` | Author-level folders AND loose book files inside `__unknown` (or the custom quarantine path when set); loose files carry `isFile: true` |
 | POST   | `/api/unknown-folders/match` | Try matching every `__unknown` folder against the current watchlist (incl. OL alternate names) and move matches into the canonical author folder |
-| DELETE | `/api/unknown-folders?folder=` | Move one `__unknown` folder (or loose root file) back to incoming |
+| DELETE | `/api/unknown-folders?folder=` | Move one `__unknown` folder (or loose root file) back to incoming. `folder` must be a single entry name (no `/`, `\`, `.` or `..`) |
 | DELETE | `/api/unknown-folders/all` | Move all `__unknown` folders and loose root files back to incoming |
 | GET    | `/api/untracked/contents` | List files and subfolders inside a single unclaimed / unknown author folder, used by the Untracked browse pane |
 | GET    | `/api/untracked/preview?format=` | Stream an EPUB / PDF / TXT file from inside the quarantine bucket for the in-browser preview modal |

@@ -2335,7 +2335,7 @@ public partial class AuthorsController : ControllerBase
             .ToListAsync(ct);
 
         var location = locations.FirstOrDefault(l =>
-            oldPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            FsPath.IsUnderOrEqual(oldPath, l));
         if (location is null) return;
 
         var libRoot = location.TrimEnd('\\', '/');
@@ -2677,7 +2677,7 @@ public partial class AuthorsController : ControllerBase
             // Find the library location this file lives under so we can map
             // {root}/{childFolder}/rest → {root}/{canonicalFolder}/rest.
             var location = locations.FirstOrDefault(l =>
-                file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+                FsPath.IsUnderOrEqual(file.FullPath, l));
             if (location is null)
             {
                 // Path is outside any enabled location — just update metadata

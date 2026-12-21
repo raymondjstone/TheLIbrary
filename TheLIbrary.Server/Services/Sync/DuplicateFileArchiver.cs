@@ -21,7 +21,7 @@ public static class DuplicateFileArchiver
     {
         if (string.IsNullOrWhiteSpace(file.FullPath)) return false;
         var location = locations.FirstOrDefault(l =>
-            file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            FsPath.IsUnderOrEqual(file.FullPath, l));
         if (location is null) return false;
 
         var libRoot = location.Replace('\\', '/').TrimEnd('/');

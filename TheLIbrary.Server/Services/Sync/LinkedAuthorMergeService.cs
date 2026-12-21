@@ -186,7 +186,7 @@ public sealed class LinkedAuthorMergeService
             if (string.IsNullOrWhiteSpace(file.FullPath)) continue;
 
             var loc = locations.FirstOrDefault(l =>
-                file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+                FsPath.IsUnderOrEqual(file.FullPath, l));
             if (loc is null) continue;
             var libRoot = loc.TrimEnd('\\', '/');
             var relative = file.FullPath[libRoot.Length..].TrimStart('\\', '/');

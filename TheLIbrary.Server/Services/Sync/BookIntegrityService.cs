@@ -317,28 +317,32 @@ public sealed class BookIntegrityService
     {
         try
         {
-            var location = locations.FirstOrDefault(l =>
-                fullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            // Separator-bounded root match ("/Books/Collection2" isn't under
+            // "/Books/Collection"), and the destination is built with '/' — NEVER
+            // Path.Combine: the returned path is stored, and on a Windows host '\\'
+            // fails the forward-slash archive exclusion, so the archived file
+            // kept being treated as live.
+            var location = locations.FirstOrDefault(l => FsPath.IsUnderOrEqual(fullPath, l));
             if (location is null) return null;
 
-            var libRoot = location.TrimEnd('\\', '/');
-            var relative = fullPath[libRoot.Length..].TrimStart('\\', '/');
+            var libRoot = location.Replace('\\', '/').TrimEnd('/');
+            var relative = fullPath.Replace('\\', '/')[libRoot.Length..].TrimStart('/');
             var destBase = archiveLeaf.Contains('/') || archiveLeaf.Contains('\\')
-                ? archiveLeaf.Replace('\\', '/')
-                : Path.Combine(libRoot, archiveLeaf);
-            var destPath = Path.Combine(destBase, relative);
-            var destDir = Path.GetDirectoryName(destPath);
-            if (destDir is not null) await _fs.CreateDirectoryAsync(destDir, ct);
+                ? archiveLeaf.Replace('\\', '/').TrimEnd('/')
+                : $"{libRoot}/{archiveLeaf}";
+            var destPath = $"{destBase}/{relative}";
+            var destDir = destPath[..destPath.LastIndexOf('/')];
+            await _fs.CreateDirectoryAsync(destDir, ct);
 
             if (await _fs.FileExistsAsync(fullPath, ct))
             {
-                var final = await UniqueAsync(destPath, ct);
+                var final = (await UniqueAsync(destPath, ct)).Replace('\\', '/');
                 await _fs.MoveFileAsync(fullPath, final, overwrite: false, ct);
                 return final;
             }
             if (await _fs.DirectoryExistsAsync(fullPath, ct))
             {
-                var final = await UniqueAsync(destPath, ct);
+                var final = (await UniqueAsync(destPath, ct)).Replace('\\', '/');
                 await _fs.MoveDirectoryAsync(fullPath, final, ct);
                 return final;
             }

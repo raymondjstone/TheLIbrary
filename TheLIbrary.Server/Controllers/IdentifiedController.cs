@@ -1057,7 +1057,9 @@ public class IdentifiedController : ControllerBase
         var locations = await _db.LibraryLocations.AsNoTracking().Where(l => l.Enabled).Select(l => l.Path).ToListAsync(ct);
         var roots = await UnknownFolderResolver.GetSourceRootsAsync(_db, locations, ct);
         var allowed = locations.Concat(roots).Where(r => !string.IsNullOrWhiteSpace(r)).ToList();
-        if (!allowed.Any(r => path.StartsWith(r.TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase)))
+        // Strictly INSIDE a root (never the root itself — that would recursively
+        // delete a whole location), at a separator boundary, no "../" escapes.
+        if (!allowed.Any(r => FsPath.IsUnderOrEqual(path, r) && !FsPath.SameLocation(path, r)))
             return BadRequest(new { error = "Refusing to delete a file outside the library / quarantine." });
 
         try

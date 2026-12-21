@@ -219,7 +219,7 @@ public sealed class SeriesOrganizerService
             // (/rest), strip the \\server\share prefix and retry so files recorded
             // under a Windows UNC path are still processed.
             var location = locations.FirstOrDefault(l =>
-                file.FullPath.StartsWith(l.Path, StringComparison.OrdinalIgnoreCase));
+                FsPath.IsUnderOrEqual(file.FullPath, l.Path));
 
             string effectivePath = file.FullPath;
             if (location is null)
@@ -228,7 +228,7 @@ public sealed class SeriesOrganizerService
                 if (!string.Equals(stripped, file.FullPath, StringComparison.OrdinalIgnoreCase))
                 {
                     location = locations.FirstOrDefault(l =>
-                        stripped.StartsWith(l.Path, StringComparison.OrdinalIgnoreCase));
+                        FsPath.IsUnderOrEqual(stripped, l.Path));
                     if (location is not null)
                         effectivePath = stripped;
                 }

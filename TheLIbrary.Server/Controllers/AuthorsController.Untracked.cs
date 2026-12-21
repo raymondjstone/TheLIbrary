@@ -795,6 +795,11 @@ public partial class AuthorsController
     {
         if (string.IsNullOrWhiteSpace(folder))
             return BadRequest(new { error = "folder is required" });
+        // `folder` is combined with each quarantine root and whatever it names is
+        // MOVED to incoming: "..", "../Collection" or an absolute path would move a
+        // library location (or anything on the server). One entry name only.
+        if (!IsSingleFolderName(folder))
+            return BadRequest(new { error = "folder must be a single file or folder name" });
 
         var incomingSetting = await _db.AppSettings
             .FirstOrDefaultAsync(s => s.Key == AppSettingKeys.IncomingFolder, ct);

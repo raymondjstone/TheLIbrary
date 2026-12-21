@@ -839,6 +839,11 @@ public class BooksController : ControllerBase
         if (!string.IsNullOrWhiteSpace(body.ArchiveFolderName))
         {
             archiveLeaf = body.ArchiveFolderName.Trim();
+            // Same rules as PUT /api/settings/archive-folder: a leaf name or an
+            // absolute path, never "..", never a relative path with separators.
+            if (archiveLeaf.Contains("..")
+                || (!Path.IsPathFullyQualified(archiveLeaf) && (archiveLeaf.Contains('/') || archiveLeaf.Contains('\\'))))
+                return BadRequest(new { error = "Archive folder must be a folder name or an absolute path, without '..'." });
         }
         else
         {
@@ -882,8 +887,9 @@ public class BooksController : ControllerBase
                 continue;
             }
 
-            var location = locations.FirstOrDefault(l =>
-                file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            // Separator-bounded: a "/Books/Collection2" file must not match the
+            // "/Books/Collection" root (its relative path would come out "2/...").
+            var location = locations.FirstOrDefault(l => FsPath.IsUnderOrEqual(file.FullPath, l));
             if (location is null)
             {
                 warnings.Add($"#{file.Id}: file is outside enabled library roots.");

@@ -122,8 +122,7 @@ public sealed class ForeignArchiveService
                 continue;
             }
 
-            var location = locations.FirstOrDefault(l =>
-                file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            var location = locations.FirstOrDefault(l => FsPath.IsUnderOrEqual(file.FullPath, l));
             if (location is null)
             {
                 _log.LogWarning("Foreign-archive: file #{Id} is outside enabled library roots: {Path}",
@@ -132,28 +131,30 @@ public sealed class ForeignArchiveService
                 continue;
             }
 
-            var libRoot = location.TrimEnd('\\', '/');
-            var relative = file.FullPath[libRoot.Length..].TrimStart('\\', '/');
+            // Forward-slash, never Path.Combine: the result is stored as FullPath and
+            // a '\\' on a Windows host fails the forward-slash archive exclusion.
+            var libRoot = location.Replace('\\', '/').TrimEnd('/');
+            var relative = file.FullPath.Replace('\\', '/')[libRoot.Length..].TrimStart('/');
             var destBase = archiveIsAbsolute
-                ? archiveLeaf
-                : Path.Combine(libRoot, archiveLeaf);
-            var destPath = Path.Combine(destBase, relative);
-            var destDir = Path.GetDirectoryName(destPath);
+                ? archiveLeaf.Replace('\\', '/').TrimEnd('/')
+                : $"{libRoot}/{archiveLeaf}";
+            var destPath = $"{destBase}/{relative}";
+            var destDir = destPath[..destPath.LastIndexOf('/')];
 
             try
             {
                 if (destDir is not null) await _fs.CreateDirectoryAsync(destDir, ct);
                 if (await _fs.FileExistsAsync(file.FullPath, ct))
                 {
-                    var final = await UniqueFileAsync(destPath, ct);
+                    var final = (await UniqueFileAsync(destPath, ct)).Replace('\\', '/');
                     await _fs.MoveFileAsync(file.FullPath, final, overwrite: false, ct);
                     file.FullPath = final;
                     archived++;
                 }
                 else if (await _fs.DirectoryExistsAsync(file.FullPath, ct))
                 {
-                    var final = await UniqueDirectoryAsync(
-                        Path.GetDirectoryName(destPath)!, Path.GetFileName(destPath), ct);
+                    var final = (await UniqueDirectoryAsync(
+                        destDir, destPath[(destPath.LastIndexOf('/') + 1)..], ct)).Replace('\\', '/');
                     await _fs.MoveDirectoryAsync(file.FullPath, final, ct);
                     file.FullPath = final;
                     archived++;

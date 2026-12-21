@@ -40,6 +40,10 @@ public class FsPathContainmentTests
     [InlineData("/Books/Collection2/A", "/Books/Collection", false)]
     [InlineData("/Books", "/Books/Collection", false)]
     [InlineData("/Books/Collection/A", "", false)]
+    [InlineData("/Books/Collection/../../etc/hosts", "/Books/Collection", false)]
+    [InlineData("/Books/Collection/A/./b.epub", "/Books/Collection", false)]
+    [InlineData(@"C:\Books\Collection\..\x.epub", @"C:\Books\Collection", false)]
+    [InlineData("/Books/Collection/A..B/c.epub", "/Books/Collection", true)]
     public void IsUnderOrEqual_Respects_Separator_Boundary(string path, string root, bool expected)
         => Assert.Equal(expected, TheLibrary.Server.Services.IO.FsPath.IsUnderOrEqual(path, root));
 }

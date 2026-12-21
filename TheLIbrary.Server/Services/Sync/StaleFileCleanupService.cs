@@ -125,7 +125,7 @@ public sealed class StaleFileCleanupService
             if (string.IsNullOrWhiteSpace(c.FullPath)) continue;
 
             var root = mountedRoots.FirstOrDefault(r =>
-                c.FullPath.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+                FsPath.IsUnderOrEqual(c.FullPath, r));
             if (root is null) continue; // outside a mounted root — leave it alone
 
             // A real file (with an odd extension) at this path → keep.

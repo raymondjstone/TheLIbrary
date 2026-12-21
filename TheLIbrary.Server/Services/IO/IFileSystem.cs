@@ -37,7 +37,14 @@ public static class FsPath
         var r = root.TrimEnd('/', '\\');
         if (r.Length == 0) return false;
         if (!path.StartsWith(r, StringComparison.OrdinalIgnoreCase)) return false;
-        return path.Length == r.Length || path[r.Length] == '/' || path[r.Length] == '\\';
+        if (path.Length == r.Length) return true;
+        if (path[r.Length] != '/' && path[r.Length] != '\\') return false;
+        // A "." / ".." segment after the root escapes it ("/Books/A/../../etc/x"
+        // starts with "/Books/A" but isn't under it). Real library paths never
+        // carry one, so refuse rather than resolve.
+        foreach (var seg in path[(r.Length + 1)..].Split('/', '\\'))
+            if (seg is "." or "..") return false;
+        return true;
     }
 }
 

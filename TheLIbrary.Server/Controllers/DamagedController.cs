@@ -314,7 +314,7 @@ public class DamagedController : ControllerBase
             return (false, "File has no path recorded.");
 
         var location = locations.FirstOrDefault(l =>
-            file.FullPath.StartsWith(l.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase));
+            FsPath.IsUnderOrEqual(file.FullPath, l));
         if (location is null) return (false, "File is outside the enabled library roots.");
 
         // Build the destination with forward slashes, NEVER Path.Combine: stored
