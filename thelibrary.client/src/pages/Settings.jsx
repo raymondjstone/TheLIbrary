@@ -1312,7 +1312,7 @@ export default function Settings() {
 
             <h2 style={{ marginTop: '1.5rem' }}>Works refresh limits</h2>
             <p className="subtle">
-                Limits for the <code>refresh-due-works</code> job.
+                Limits for the <code>refresh-works</code> job.
                 {' '}<strong>Max authors per run</strong> caps how many authors have
                 their works fetched in a single run (0 = no limit).
                 {' '}<strong>Pull early when none due</strong> — when no author is

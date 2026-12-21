@@ -654,7 +654,7 @@ When set, it overrides the calculated cadence — useful for very active authors
 you want checked daily or long-dormant ones you only want checked monthly.
 Set to blank to revert to the calculated interval.
 
-The `refresh-due-works` scheduled job refreshes every author whose
+The `refresh-works` scheduled job refreshes every author whose
 `NextFetchAt` is due. Two limits — set on the **Settings** page under **Works
 refresh limits**, stored in the database — govern the rest:
 
@@ -2061,12 +2061,12 @@ on every startup.
 
 | Job ID | Default cron | Purpose |
 |--------|-------------|---------|
-| `sync` | `0 2 * * *` | Full sync — scan, author resolve, file matching |
-| `seed` | `0 3 * * *` | Seed local author catalog from OpenLibrary bulk dump |
-| `author-updates` | `0 4 * * *` | Apply OpenLibrary daily author-change log |
-| `refresh-due-works` | every 10 min | Re-fetch works for authors with an overdue `NextFetchAt` |
-| `incoming` | `0 5 * * *` | Process the drop folder |
-| `reprocess-unknown` | `0 18 * * *` | Re-run matching on the `__unknown` bucket |
+| `sync` | `0 2 * * *` (disabled by default) | Full sync — scan, author resolve, file matching |
+| `seed` | `0 3 * * *` (disabled by default) | Seed local author catalog from OpenLibrary bulk dump |
+| `author-updates` | `0 4 * * *` (disabled by default) | Apply OpenLibrary daily author-change log |
+| `refresh-works` | `0 7 * * *` (disabled by default) | The main "find new books" job: re-fetch OpenLibrary works for authors whose `NextFetchAt` is due (recently active authors more often than dormant ones). Capped per run (Settings → refresh limits) |
+| `incoming` | `0 5 * * *` (disabled by default) | Process the drop folder |
+| `reprocess-unknown` | `0 6 * * *` (disabled by default) | Re-run matching on the `__unknown` bucket |
 | `organize-series` | `0 1,13 * * *` | Enforce flat-file layout, move files to series folders |
 | `unzip` | `0 0 * * *` | Extract `.zip`/`.rar` archives to incoming folder |
 | `disambiguate-folders` | `0 11 * * *` | Split shared-name author folders into per-OL-key folders; route files by title match |
@@ -2078,6 +2078,9 @@ on every startup.
 | `dedupe-unknown` | `30 9 * * *` (disabled by default) | Delete byte-identical duplicate files inside the quarantine (size-grouped, then SHA-256-verified), keeping the shortest-path copy of each. See [Dedupe-unknown job](#dedupe-unknown-job) |
 | `dedupe-author-files` | `0 4 * * *` | For every author with unmatched files, delete byte-identical duplicate copies **within that author's own folder** (one keeper), never comparing across different author folders. Same duplicate determination as `dedupe-unknown`; prefers keeping a matched book's copy. See [Dedupe-author-files job](#dedupe-author-files-job) |
 | `promote-manual-books` | `30 7 * * *` | Two parts. **Books:** search OpenLibrary for each manually-catalogued book and link it to the real work once OL lists it — in place, or merged into the author's existing row for that work. **Authors:** search OpenLibrary for each hand-added author (synthetic `XX…A` key) and, on an exact normalized-name match, swap in the real OL key and mark them due so the next refresh fully populates them. See [Promote-manual-books job](#promote-manual-books-job) |
+| `adopt-unknown-authors` | `0 8 * * *` | Takes `_OLkey` author folders (e.g. `Some Author _OL123A`), creates the author from that OpenLibrary key and files the books. Folders in `__unknown` go back through the incoming pipeline; folders directly in a library root are claimed in place, so they stop showing as unclaimed |
+| `archive-foreign` | `0 23 * * *` | Moves the files of titles flagged as foreign into the archive folder so they drop out of the main lists |
+| `merge-linked-authors` | `0 5 * * *` | Completes requested duplicate-author merges: folds a linked author into its canonical author, moving files on disk and reassigning books so the merge survives the next sync |
 | `check-integrity` | `0 12 * * *` (disabled by default) | Open/convert every matched ebook file and flag any that won't open or have fewer than 20 pages onto the Damaged page. See [Book integrity check](#book-integrity-check) |
 | `prune-stale-files` | `0 20 * * *` | Remove leftover folder-pointer `LocalBookFile` rows (empty/missing title folders) so they stop showing as bogus duplicates, AND delete every recursively-empty directory left behind under each mounted root. NAS-guarded: only folder-shaped rows, only directories with no files beneath them, only when the library root is mounted; library/quarantine/archive/incoming roots are never removed |
 | `content-scan` | `0 21 * * *` (disabled by default) | Read the front matter of unmatched/untracked files to guess author/title/series; results land on the Identified Books page. See [Identifying books from content](#identifying-books-from-content) |
@@ -2617,8 +2620,8 @@ as local time and show them an hour out during BST.
 | PUT    | `/api/settings/incoming` | Update the incoming folder path |
 | GET    | `/api/settings/openlibrary` | Read the OpenLibrary `User-Agent` identity (app name + contact email) |
 | PUT    | `/api/settings/openlibrary` | Update the OpenLibrary app name + contact email (stored in the DB) |
-| GET    | `/api/settings/refresh-limits` | Read the refresh-due-works limits (max authors per run, pull-early count) |
-| PUT    | `/api/settings/refresh-limits` | Update the refresh-due-works limits |
+| GET    | `/api/settings/refresh-limits` | Read the refresh-works limits (max authors per run, pull-early count) |
+| PUT    | `/api/settings/refresh-limits` | Update the refresh-works limits |
 | GET    | `/api/settings/refresh-cadence` | Read the four default refresh cadence buckets |
 | PUT    | `/api/settings/refresh-cadence` | Update the four default refresh cadence buckets |
 | GET    | `/api/settings/duplicate-format-preference` | Read the duplicate-file format priority list |
@@ -2648,7 +2651,7 @@ as local time and show them an hour out during BST.
 | POST   | `/api/sync/start` | Kick off a full sync (single-flight) |
 | POST   | `/api/sync/seed-authors` | Download and import the OpenLibrary author dump |
 | POST   | `/api/sync/author-updates` | Apply OpenLibrary's daily author updates |
-| POST   | `/api/sync/refresh-due-works` | Re-fetch works for authors with an overdue NextFetchAt |
+| POST   | `/api/sync/refresh-works` | Re-fetch works for authors with an overdue NextFetchAt |
 | GET    | `/api/sync/status` | Poll current sync phase and counters |
 
 ### Incoming
