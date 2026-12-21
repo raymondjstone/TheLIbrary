@@ -82,11 +82,18 @@ public sealed class OpenLibraryMetadataCacheService
         // a manually-owned physical copy). The full OL-keyed catalogue is ~1.6M
         // rows — mostly unowned "missing works" whose covers the UI already shows
         // by hot-linking OpenLibrary — so caching those locally is pointless.
+        //
+        // Same set as BookOwnership.Owned, but driven FROM the owned ids (~100k
+        // file-linked + ~40k manual) instead of testing Owned on every one of the
+        // ~2M Books rows: production saw ~23 s per (hourly) run for a result of
+        // a handful of rows; owned-first measured ~4x faster on the live data.
+        var ownedIds = db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId!.Value)
+            .Union(db.Books.Where(b => b.ManuallyOwned || b.OwnedDifferentEdition).Select(b => b.Id));
         var candidates = await db.Books
+            .Where(b => ownedIds.Contains(b.Id))
             .Where(b => !string.IsNullOrWhiteSpace(b.OpenLibraryWorkKey)
                      && !b.OpenLibraryWorkKey.StartsWith(ManualWorkKey.Prefix)
                      && (b.Subjects == null || b.CoverUrl == null))
-            .Where(BookOwnership.Owned)
             .OrderByDescending(b => b.Author.Priority)
             .ThenBy(b => b.Author.Name)
             .ThenBy(b => b.Title)
