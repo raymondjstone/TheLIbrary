@@ -37,6 +37,17 @@ public class LibraryDbContext : DbContext
     {
         b.Entity<ActivityLogEntry>(e => e.HasIndex(x => x.At));
 
+        // BookContentScans (~180k rows) had only its PK, so every per-file
+        // FullPath lookup scanned the table (~38 ms / 21k reads each), and the
+        // Identified/assign/LLM jobs' AuthorId+Reviewed and Isbn filters did too.
+        // FullPath is not unique here (a path can have several scan rows).
+        b.Entity<BookContentScan>(e =>
+        {
+            e.HasIndex(x => x.FullPath);
+            e.HasIndex(x => new { x.AuthorId, x.Reviewed });
+            e.HasIndex(x => x.Isbn);
+        });
+
         b.Entity<Author>(e =>
         {
             // DB-assigned creation timestamp; lets any insert path stamp it
@@ -47,6 +58,9 @@ public class LibraryDbContext : DbContext
             e.HasIndex(x => x.CalibreFolderName);
             e.HasIndex(x => x.Name);
             e.HasIndex(x => x.LinkedToAuthorId);
+            // refresh-works (every 10 min in production) selects due authors by
+            // Status + NextFetchAt; without this it scanned all ~137k rows.
+            e.HasIndex(x => new { x.Status, x.NextFetchAt });
             // Self-referencing FK uses ClientSetNull (NO ACTION in SQL) to avoid
             // SQL Server's "may cause cycles or multiple cascade paths" rejection.
             e.HasOne(x => x.LinkedTo)

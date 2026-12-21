@@ -17,7 +17,7 @@ namespace TheLibrary.Server.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.9")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -168,6 +168,8 @@ namespace TheLibrary.Server.Data.Migrations
                     b.HasIndex("OpenLibraryKey")
                         .IsUnique()
                         .HasFilter("[OpenLibraryKey] IS NOT NULL");
+
+                    b.HasIndex("Status", "NextFetchAt");
 
                     b.ToTable("Authors");
                 });
@@ -427,6 +429,12 @@ namespace TheLibrary.Server.Data.Migrations
                         .HasColumnType("nvarchar(500)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("FullPath");
+
+                    b.HasIndex("Isbn");
+
+                    b.HasIndex("AuthorId", "Reviewed");
 
                     b.ToTable("BookContentScans");
                 });
