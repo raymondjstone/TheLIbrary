@@ -15,13 +15,40 @@ public class StatsController : ControllerBase
     [HttpGet]
     public async Task<LibraryStats> Get(CancellationToken ct)
     {
-        var totalBooks = await _db.Books.CountAsync(ct);
-        var ownedBooks = await _db.Books.CountAsync(BookOwnership.Owned, ct);
+        // Every whole-catalogue book figure in ONE scan, with ownership decided
+        // once per book by a left join to the distinct file-linked book ids. As
+        // separate COUNTs, each ownership test was a per-row EXISTS (the OR with
+        // the manual flags defeats SQL Server's semi-join): ~3 s / 6M reads each.
+        var since = DateTime.UtcNow.AddMonths(-12);
+        var fileBookIds = _db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId).Distinct();
+        var bookFigures = await (
+                from b in _db.Books
+                join f in fileBookIds on (int?)b.Id equals f into fj
+                from f in fj.DefaultIfEmpty()
+                select new
+                {
+                    Owned = b.ManuallyOwned || b.OwnedDifferentEdition || f != null,
+                    b.ReadStatus, b.ReadAt, b.Wanted, b.Suppressed,
+                })
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                Owned = g.Count(x => x.Owned),
+                Read = g.Count(x => x.ReadStatus == ReadStatus.Read),
+                Reading = g.Count(x => x.ReadStatus == ReadStatus.Reading),
+                Wanted = g.Count(x => x.Wanted && !x.Suppressed && !x.Owned),
+                OwnedUnread = g.Count(x => x.Owned && x.ReadStatus == ReadStatus.Unread),
+                ReadLast12 = g.Count(x => x.ReadStatus == ReadStatus.Read && x.ReadAt != null && x.ReadAt >= since),
+            })
+            .FirstOrDefaultAsync(ct);
+        var totalBooks = bookFigures?.Total ?? 0;
+        var ownedBooks = bookFigures?.Owned ?? 0;
         var missingBooks = totalBooks - ownedBooks;
 
-        var readCount = await _db.Books.CountAsync(b => b.ReadStatus == ReadStatus.Read, ct);
-        var readingCount = await _db.Books.CountAsync(b => b.ReadStatus == ReadStatus.Reading, ct);
-        var wantedCount = await _db.Books.CountAsync(b => b.Wanted && !b.Suppressed && !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any(), ct);
+        var readCount = bookFigures?.Read ?? 0;
+        var readingCount = bookFigures?.Reading ?? 0;
+        var wantedCount = bookFigures?.Wanted ?? 0;
 
         var totalAuthors = await _db.Authors.CountAsync(ct);
         var activeAuthors = await _db.Authors.CountAsync(a => a.Status == AuthorStatus.Active, ct);
@@ -37,9 +64,13 @@ public class StatsController : ControllerBase
             .ToListAsync(ct);
 
         // Top 20 genres by book count (owned books only).
-        var subjectRows = await _db.Books.AsNoTracking()
-            .Where(b => b.Subjects != null && b.Subjects != "").Where(BookOwnership.Owned)
-            .Select(b => b.Subjects!)
+        var subjectRows = await (
+                from b in _db.Books.AsNoTracking()
+                where b.Subjects != null && b.Subjects != ""
+                join f in fileBookIds on (int?)b.Id equals f into fj
+                from f in fj.DefaultIfEmpty()
+                where b.ManuallyOwned || b.OwnedDifferentEdition || f != null
+                select b.Subjects!)
             .ToListAsync(ct);
 
         var genreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -108,13 +139,8 @@ public class StatsController : ControllerBase
 
         // Reading insights: pace over the last 12 months and how long the owned,
         // not-yet-read backlog would take to finish at that pace.
-        var since = DateTime.UtcNow.AddMonths(-12);
-        var readLast12 = await _db.Books.CountAsync(
-            b => b.ReadStatus == ReadStatus.Read && b.ReadAt != null && b.ReadAt >= since, ct);
-        var ownedUnread = await _db.Books
-            .Where(b => b.ReadStatus == ReadStatus.Unread)
-            .Where(BookOwnership.Owned)
-            .CountAsync(ct);
+        var readLast12 = bookFigures?.ReadLast12 ?? 0;
+        var ownedUnread = bookFigures?.OwnedUnread ?? 0;
         var perMonth = Math.Round(readLast12 / 12.0, 1);
         double? yearsToClearBacklog = readLast12 > 0
             ? Math.Round(ownedUnread / (double)readLast12, 1)
