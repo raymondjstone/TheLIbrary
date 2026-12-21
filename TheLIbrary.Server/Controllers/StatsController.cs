@@ -28,7 +28,7 @@ public class StatsController : ControllerBase
                 select new
                 {
                     Owned = b.ManuallyOwned || b.OwnedDifferentEdition || f != null,
-                    b.ReadStatus, b.ReadAt, b.Wanted, b.Suppressed,
+                    b.ReadStatus, b.Wanted, b.Suppressed,
                 })
             .GroupBy(_ => 1)
             .Select(g => new
@@ -39,9 +39,12 @@ public class StatsController : ControllerBase
                 Reading = g.Count(x => x.ReadStatus == ReadStatus.Reading),
                 Wanted = g.Count(x => x.Wanted && !x.Suppressed && !x.Owned),
                 OwnedUnread = g.Count(x => x.Owned && x.ReadStatus == ReadStatus.Unread),
-                ReadLast12 = g.Count(x => x.ReadStatus == ReadStatus.Read && x.ReadAt != null && x.ReadAt >= since),
             })
             .FirstOrDefaultAsync(ct);
+        // Kept out of the aggregate above: with the ReadAt date test in it SQL
+        // Server chose a serial plan (~3.3 s vs ~1.3 s parallel on the live data).
+        var readLast12 = await _db.Books.CountAsync(
+            b => b.ReadStatus == ReadStatus.Read && b.ReadAt != null && b.ReadAt >= since, ct);
         var totalBooks = bookFigures?.Total ?? 0;
         var ownedBooks = bookFigures?.Owned ?? 0;
         var missingBooks = totalBooks - ownedBooks;
@@ -64,13 +67,14 @@ public class StatsController : ControllerBase
             .ToListAsync(ct);
 
         // Top 20 genres by book count (owned books only).
-        var subjectRows = await (
-                from b in _db.Books.AsNoTracking()
-                where b.Subjects != null && b.Subjects != ""
-                join f in fileBookIds on (int?)b.Id equals f into fj
-                from f in fj.DefaultIfEmpty()
-                where b.ManuallyOwned || b.OwnedDifferentEdition || f != null
-                select b.Subjects!)
+        // Driven from the owned ids (file-linked UNION manual/other-edition): a
+        // left join here fetched the Subjects text of every book (~900k) before
+        // discarding the unowned ones — ~4.1 s vs ~1.1 s for the same 62k rows.
+        var ownedIds = _db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId!.Value)
+            .Union(_db.Books.Where(b => b.ManuallyOwned || b.OwnedDifferentEdition).Select(b => b.Id));
+        var subjectRows = await _db.Books.AsNoTracking()
+            .Where(b => ownedIds.Contains(b.Id) && b.Subjects != null && b.Subjects != "")
+            .Select(b => b.Subjects!)
             .ToListAsync(ct);
 
         var genreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -139,7 +143,6 @@ public class StatsController : ControllerBase
 
         // Reading insights: pace over the last 12 months and how long the owned,
         // not-yet-read backlog would take to finish at that pace.
-        var readLast12 = bookFigures?.ReadLast12 ?? 0;
         var ownedUnread = bookFigures?.OwnedUnread ?? 0;
         var perMonth = Math.Round(readLast12 / 12.0, 1);
         double? yearsToClearBacklog = readLast12 > 0
