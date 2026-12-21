@@ -127,9 +127,11 @@ public sealed class IncomingProcessor
         var archiveLeaf = await ArchivePolicy.LoadLeafAsync(_db, ct);
         var archivedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         {
-            var leafFolder = ArchivePolicy.FolderName(archiveLeaf);
+            // ArchivePolicy.Under: an index-seekable prefix match for an absolute
+            // archive path. A bare '%leaf%' LIKE scanned the whole table (~1-3 s,
+            // on every hourly incoming run).
             var archivedPaths = await _db.LocalBookFiles.AsNoTracking()
-                .Where(f => f.FullPath.Contains(leafFolder))
+                .Where(ArchivePolicy.Under(archiveLeaf))
                 .Select(f => f.FullPath)
                 .ToListAsync(ct);
             foreach (var p in archivedPaths)

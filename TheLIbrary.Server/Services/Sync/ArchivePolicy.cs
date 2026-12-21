@@ -79,6 +79,21 @@ public static class ArchivePolicy
     }
 
     // In-memory check for a single path (use when filtering a materialised list).
+    // EF predicate: rows INSIDE the archive. For an absolute archive path this is
+    // a prefix match (LIKE 'prefix%'), which can seek IX_LocalBookFiles_FullPath;
+    // a bare leaf still needs the '/leaf/' segment search.
+    public static Expression<Func<LocalBookFile, bool>> Under(string leaf)
+    {
+        var n = Normalize(leaf);
+        if (n.Contains('/'))
+        {
+            var prefix = n + "/";
+            return f => f.FullPath.StartsWith(prefix);
+        }
+        var segment = "/" + n + "/";
+        return f => f.FullPath.Contains(segment);
+    }
+
     public static bool IsUnder(string? fullPath, string leaf)
     {
         if (string.IsNullOrEmpty(fullPath)) return false;
