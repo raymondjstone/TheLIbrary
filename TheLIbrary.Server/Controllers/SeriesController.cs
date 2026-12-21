@@ -242,16 +242,35 @@ public class SeriesController : ControllerBase
     [HttpGet("completion")]
     public async Task<IReadOnlyList<SeriesCompletion>> Completion(CancellationToken ct)
     {
-        var rows = await _db.Series.AsNoTracking()
+        // Per-series totals in one grouped pass, with ownership decided by a
+        // left join to the distinct file-linked book ids. The correlated form
+        // (s.Books.Count(... b.LocalFiles.Any())) ran a per-book EXISTS for
+        // every series: ~3.7 s / 6.3M reads on the live catalogue.
+        var fileBookIds = _db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId).Distinct();
+        var counts = await (
+                from b in _db.Books
+                where b.SeriesId != null && !b.Suppressed
+                join f in fileBookIds on (int?)b.Id equals f into fj
+                from f in fj.DefaultIfEmpty()
+                select new { SeriesId = b.SeriesId!.Value, Owned = b.ManuallyOwned || b.OwnedDifferentEdition || f != null })
+            .GroupBy(x => x.SeriesId)
+            .Select(g => new { SeriesId = g.Key, Total = g.Count(), Owned = g.Count(x => x.Owned) })
+            .ToDictionaryAsync(x => x.SeriesId, ct);
+
+        var rows = (await _db.Series.AsNoTracking()
+                .Select(s => new
+                {
+                    s.Id, s.Name, s.PrimaryAuthorId,
+                    PrimaryAuthorName = s.PrimaryAuthor != null ? s.PrimaryAuthor.Name : null,
+                })
+                .ToListAsync(ct))
+            .Where(s => counts.ContainsKey(s.Id))
             .Select(s => new
             {
-                s.Id, s.Name, s.PrimaryAuthorId,
-                PrimaryAuthorName = s.PrimaryAuthor != null ? s.PrimaryAuthor.Name : null,
-                Total = s.Books.Count(b => !b.Suppressed),
-                Owned = s.Books.Count(b => !b.Suppressed && (b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any())),
+                s.Id, s.Name, s.PrimaryAuthorId, s.PrimaryAuthorName,
+                counts[s.Id].Total, counts[s.Id].Owned,
             })
-            .Where(x => x.Total > 0)
-            .ToListAsync(ct);
+            .ToList();
 
         return rows
             .Select(x =>
