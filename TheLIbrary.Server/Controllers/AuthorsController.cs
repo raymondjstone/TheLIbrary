@@ -1303,9 +1303,12 @@ public partial class AuthorsController : ControllerBase
         // moved out — otherwise the UI would still show sibling local files
         // pointing at paths that no longer exist.
         var moved = source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var prefix = moved + Path.DirectorySeparatorChar;
+        // Either separator: stored paths are '/', but Path.DirectorySeparatorChar
+        // is '\\' on a Windows host and would miss every child row.
+        var prefix = moved + "/";
+        var prefixAlt = moved + "\\";
         var stale = await _db.LocalBookFiles
-            .Where(f => f.FullPath == moved || f.FullPath.StartsWith(prefix))
+            .Where(f => f.FullPath == moved || f.FullPath.StartsWith(prefix) || f.FullPath.StartsWith(prefixAlt))
             .ToListAsync(ct);
         _db.LocalBookFiles.RemoveRange(stale);
 
@@ -1340,11 +1343,15 @@ public partial class AuthorsController : ControllerBase
         if (root is null) return BadRequest(new { error = "File is outside all enabled library locations." });
         var libRoot = root.TrimEnd('\\', '/');
         var leaf = await LoadArchiveLeafAsync(ct);
-        var relative = file.FullPath.Length > libRoot.Length
+        // Forward-slash throughout, NEVER Path.Combine: `final` is stored as the
+        // row's FullPath, and on a Windows host a '\\' fails the forward-slash
+        // archive exclusion, so the archived copy kept showing as live.
+        var fwdRoot = libRoot.Replace('\\', '/');
+        var relative = (file.FullPath.Length > libRoot.Length
             ? file.FullPath[libRoot.Length..].TrimStart('\\', '/')
-            : Path.GetFileName(file.FullPath);
-        var destBase = leaf.Contains('/') || leaf.Contains('\\') ? leaf.Replace('\\', '/') : Path.Combine(libRoot, leaf);
-        var destPath = Path.Combine(destBase, relative);
+            : Path.GetFileName(file.FullPath)).Replace('\\', '/');
+        var destBase = leaf.Contains('/') || leaf.Contains('\\') ? leaf.Replace('\\', '/').TrimEnd('/') : $"{fwdRoot}/{leaf}";
+        var destPath = $"{destBase}/{relative}";
 
         try
         {
@@ -1352,14 +1359,14 @@ public partial class AuthorsController : ControllerBase
             if (System.IO.File.Exists(file.FullPath))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                final = UniqueFilePath(destPath);
+                final = UniqueFilePath(destPath).Replace('\\', '/');
                 SafeMove.File(file.FullPath, final);
             }
             else if (Directory.Exists(file.FullPath))
             {
-                var parent = Path.GetDirectoryName(destPath) ?? destBase;
+                var parent = destPath[..destPath.LastIndexOf('/')];
                 Directory.CreateDirectory(parent);
-                final = UniqueDirectoryPath(parent, Path.GetFileName(destPath));
+                final = UniqueDirectoryPath(parent, destPath[(destPath.LastIndexOf('/') + 1)..]).Replace('\\', '/');
                 SafeMove.Directory(file.FullPath, final);
             }
             else return BadRequest(new { error = "File no longer exists on disk." });
@@ -1474,9 +1481,10 @@ public partial class AuthorsController : ControllerBase
     private async Task RepointRowsAsync(string oldPath, string newPath, CancellationToken ct)
     {
         var old = oldPath.TrimEnd('\\', '/');
-        var prefix = old + Path.DirectorySeparatorChar;
+        var prefix = old + "/";        // either separator — see RemoveRowsUnderAsync
+        var prefixAlt = old + "\\";
         var rows = await _db.LocalBookFiles
-            .Where(f => f.FullPath == old || f.FullPath.StartsWith(prefix))
+            .Where(f => f.FullPath == old || f.FullPath.StartsWith(prefix) || f.FullPath.StartsWith(prefixAlt))
             .ToListAsync(ct);
         foreach (var r in rows)
             r.FullPath = string.Equals(r.FullPath, old, StringComparison.Ordinal)
@@ -1487,9 +1495,12 @@ public partial class AuthorsController : ControllerBase
     private async Task RemoveRowsUnderAsync(string path, CancellationToken ct)
     {
         var p = path.TrimEnd('\\', '/');
-        var prefix = p + Path.DirectorySeparatorChar;
+        // Either separator: stored paths are '/', but Path.DirectorySeparatorChar
+        // is '\\' on a Windows host and would miss every child row.
+        var prefix = p + "/";
+        var prefixAlt = p + "\\";
         var rows = await _db.LocalBookFiles
-            .Where(f => f.FullPath == p || f.FullPath.StartsWith(prefix))
+            .Where(f => f.FullPath == p || f.FullPath.StartsWith(prefix) || f.FullPath.StartsWith(prefixAlt))
             .ToListAsync(ct);
         _db.LocalBookFiles.RemoveRange(rows);
     }
