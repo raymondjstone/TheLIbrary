@@ -97,26 +97,25 @@ public sealed class SystemFileSystem : IFileSystem
     // All movers verify the source is gone after the move and force-remove a
     // lingering original (CIFS/NFS copy+deferred-unlink) — otherwise the next scan
     // re-imports the orphan as a duplicate. See SafeMove for the full rationale.
+    // No same-location early return here: SafeMove already no-ops an identical
+    // path and performs (never deletes on) a case-only rename, so the disk
+    // matches the casing callers record. A guard here used to swallow those.
     public void MoveFile(string sourcePath, string destinationPath, bool overwrite)
     {
-        if (FsPath.SameLocation(sourcePath, destinationPath)) return;
         SafeMove.File(sourcePath, destinationPath, overwrite);
     }
     public Task MoveFileAsync(string sourcePath, string destinationPath, bool overwrite, CancellationToken cancellationToken = default)
         => Task.Run(() =>
         {
-            if (FsPath.SameLocation(sourcePath, destinationPath)) return;
             SafeMove.File(sourcePath, destinationPath, overwrite);
         }, cancellationToken);
     public void MoveDirectory(string sourcePath, string destinationPath)
     {
-        if (FsPath.SameLocation(sourcePath, destinationPath)) return;
         SafeMove.Directory(sourcePath, destinationPath);
     }
     public Task MoveDirectoryAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
         => Task.Run(() =>
         {
-            if (FsPath.SameLocation(sourcePath, destinationPath)) return;
             SafeMove.Directory(sourcePath, destinationPath);
         }, cancellationToken);
     public IEnumerable<string> EnumerateFiles(string path) => Directory.EnumerateFiles(path);
