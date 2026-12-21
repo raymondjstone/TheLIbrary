@@ -88,10 +88,13 @@ public static class ArchivePolicy
         if (n.Contains('/'))
         {
             var prefix = n + "/";
-            return f => f.FullPath.StartsWith(prefix);
+            var prefixAlt = n.Replace('/', '\\') + "\\";
+            return f => f.FullPath.StartsWith(prefix) || f.FullPath.StartsWith(prefixAlt);
         }
+        // Either separator, like IsUnder (a Windows-host row may carry '\').
         var segment = "/" + n + "/";
-        return f => f.FullPath.Contains(segment);
+        var segmentAlt = "\\" + n + "\\";
+        return f => f.FullPath.Contains(segment) || f.FullPath.Contains(segmentAlt);
     }
 
     public static bool IsUnder(string? fullPath, string leaf)
