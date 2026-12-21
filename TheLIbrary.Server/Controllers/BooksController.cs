@@ -1397,9 +1397,12 @@ public class BooksController : ControllerBase
             .Select(b => ReleaseGroupKey(b.CanonicalAuthorId, b.NormalizedTitle, b.Title))
             .ToHashSet();
 
-        // Fetch all recent books with a simple range scan — no correlated subquery.
-        // Deduplication (same title, same author → keep earliest) is done in memory.
-        var rows = await _db.Books
+        // Two phases. Phase 1 reads only what the edition collapse needs, for
+        // every recent book (~300k rows); phase 2 loads the display columns —
+        // subjects, series, author names, the ownership EXISTS — for just the
+        // rows being returned. Fetching everything for every row first took ~4.4 s
+        // on the server vs ~0.7 s, to then throw most of it away.
+        var candidates = await _db.Books
             .AsNoTracking()
             .Where(b => (!starredOnly || b.Author.Priority >= 1)
                      && !b.Suppressed
@@ -1412,18 +1415,12 @@ public class BooksController : ControllerBase
                      && b.FirstPublishYear >= cutoffYear)
             .Select(b => new
             {
-                b.Id, b.Title, b.NormalizedTitle, b.FirstPublishYear, b.CoverId,
-                b.OpenLibraryWorkKey, b.Subjects, b.CreatedAt, b.SeriesPosition,
-                SeriesName = b.Series != null ? b.Series.Name : null,
+                b.Id, b.Title, b.NormalizedTitle, b.FirstPublishYear, b.CreatedAt,
                 // Resolve a linked (alternate/pen-name) author to its CANONICAL so a
                 // book catalogued under two records of the same person (e.g. two
-                // "Terry Brooks" the user has linked) collapses to ONE release row
+                // records the user has linked) collapses to ONE release row
                 // instead of showing once per record.
                 AuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId,
-                AuthorName = b.Author.LinkedTo != null ? b.Author.LinkedTo.Name : b.Author.Name,
-                AuthorPriority = b.Author.Priority,
-                Owned = b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any(),
-                ReadStatusStr = b.ReadStatus.ToString(),
             })
             .ToListAsync(ct);
 
@@ -1433,7 +1430,7 @@ public class BooksController : ControllerBase
         // count as "earliest", i.e. predating tracking), then earliest published —
         // so a title we already had never resurfaces as new in a later month.
         // Drop the whole group when any edition of the title is flagged.
-        return rows
+        var keptIds = candidates
             .GroupBy(r => ReleaseGroupKey(r.AuthorId, r.NormalizedTitle, r.Title))
             .Where(g => !flaggedKeys.Contains(g.Key))
             .Select(g => g
@@ -1442,13 +1439,38 @@ public class BooksController : ControllerBase
                 .First())
             .Where(r => (minYear is null || r.FirstPublishYear >= minYear)
                      && (maxYear is null || r.FirstPublishYear <= maxYear))
+            .Select(r => r.Id)
+            .ToList();
+
+        var details = new List<RecentReleaseRow>(keptIds.Count);
+        foreach (var chunk in keptIds.Chunk(5000))
+        {
+            var ids = chunk.ToList();
+            details.AddRange((await _db.Books
+                    .AsNoTracking()
+                    .Where(b => ids.Contains(b.Id))
+                    .Select(b => new
+                    {
+                        b.Id, b.Title, b.FirstPublishYear, b.CoverId,
+                        b.OpenLibraryWorkKey, b.Subjects, b.CreatedAt, b.SeriesPosition,
+                        SeriesName = b.Series != null ? b.Series.Name : null,
+                        AuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId,
+                        AuthorName = b.Author.LinkedTo != null ? b.Author.LinkedTo.Name : b.Author.Name,
+                        AuthorPriority = b.Author.Priority,
+                        Owned = b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any(),
+                        ReadStatusStr = b.ReadStatus.ToString(),
+                    })
+                    .ToListAsync(ct))
+                .Select(r => new RecentReleaseRow(
+                    r.Id, r.Title, r.FirstPublishYear!.Value, r.CoverId,
+                    r.OpenLibraryWorkKey, r.AuthorId, r.AuthorName, r.AuthorPriority,
+                    r.Owned, r.ReadStatusStr, r.SeriesName, r.SeriesPosition, r.Subjects, r.CreatedAt)));
+        }
+
+        return details
             .OrderByDescending(r => r.CreatedAt ?? DateTime.MinValue)
             .ThenByDescending(r => r.FirstPublishYear)
             .ThenBy(r => r.Title)
-            .Select(r => new RecentReleaseRow(
-                r.Id, r.Title, r.FirstPublishYear!.Value, r.CoverId,
-                r.OpenLibraryWorkKey, r.AuthorId, r.AuthorName, r.AuthorPriority,
-                r.Owned, r.ReadStatusStr, r.SeriesName, r.SeriesPosition, r.Subjects, r.CreatedAt))
             .ToList();
     }
 
