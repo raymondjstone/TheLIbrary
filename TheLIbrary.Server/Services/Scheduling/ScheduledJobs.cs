@@ -461,10 +461,13 @@ public sealed class ScheduledJobs
             waited += poll;
         }
 
+        // isRunning() is an in-memory flag, so polling it is free. The poll interval
+        // is pure dead time on the single Hangfire worker after each job finishes
+        // (every recorded duration was a multiple of the old 2 s; ~1 s lost per run).
         while (isRunning())
         {
             ct.ThrowIfCancellationRequested();
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
         }
 
         _log.LogInformation("Scheduled job {Job} finished", jobId);
