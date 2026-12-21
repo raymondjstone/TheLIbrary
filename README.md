@@ -2516,6 +2516,7 @@ as local time and show them an hour out during BST.
 | POST   | `/api/authors/{id}/merge` | Merge a source author into a target — reassigns all books and local files, then deletes the source |
 | POST   | `/api/authors/{id}/books` | Catalogue a manually-added book under this author (synthetic `XX` work key) |
 | GET    | `/api/authors/{id}` | Author detail + books (with genres, series, read status) + unmatched local files + associated series (primary and secondary) |
+| GET    | `/api/authors/{id}/similar` | Not-yet-linked authors whose name resembles this one (link suggestions, Jaro-Winkler scored). Served separately from the detail, which the author page re-fetches after most actions |
 | PUT    | `/api/authors/{id}/priority` | Set 0–5 star priority |
 | PUT    | `/api/authors/{id}/refresh-interval` | Set or clear a fixed works-refresh interval (days) |
 | PUT    | `/api/authors/{id}/notify-new-books` | Toggle Pushover new-book alerts for this author (requires credentials configured) |
