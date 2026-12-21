@@ -86,6 +86,13 @@ public static class UnknownFileIndexer
 
         var prior = await db.UnknownFiles.CountAsync(ct);
 
+        // Every quarantine root missing means the share isn't mounted (or this is
+        // a host that can't see it), not that the quarantine is empty: keep the
+        // existing index instead of wiping it until the next sync that can see it.
+        if (roots.Count > 0 && missing.Count == roots.Count)
+            return new RescanResult(roots, missing, 0, 0, 0, prior, totalSeen,
+                extCounts.OrderByDescending(e => e.Value).ToDictionary(e => e.Key, e => e.Value));
+
         // Full rebuild via bulk copy, in one transaction so readers never see a
         // half-built (or empty) index. Use a DEDICATED connection (not EF's shared
         // one) driven through the provider's execution strategy: a transient SQL
