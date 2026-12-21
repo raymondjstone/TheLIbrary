@@ -30,7 +30,7 @@
          (GHSA-5crp-9r3c-p9vr, ReDoS). Pin the patched 13.x directly so NuGet's
          nearest-wins resolution supersedes the vulnerable transitive — test-only,
          never ships to production. -->
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.*" />
     <PackageReference Include="xunit.v3" Version="3.*" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.*" />
