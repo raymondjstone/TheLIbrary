@@ -1384,63 +1384,13 @@ public class BooksController : ControllerBase
     {
         var cutoffYear = DateTime.UtcNow.Year - 5;
 
-        // A title is hidden from the releases pages if ANY of its editions is flagged
-        // Suppressed or Foreign — flagging one edition takes the whole title down, so a
-        // duplicate edition that never got the flag can't leak the title back in. Built
-        // from every flagged book (no year cutoff) so an old flagged edition still
-        // suppresses a newer clean duplicate of the same title.
-        var flaggedKeys = (await _db.Books
-                .AsNoTracking()
-                .Where(b => b.Suppressed || b.Foreign)
-                .Select(b => new { CanonicalAuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId, b.NormalizedTitle, b.Title })
-                .ToListAsync(ct))
-            .Select(b => ReleaseGroupKey(b.CanonicalAuthorId, b.NormalizedTitle, b.Title))
-            .ToHashSet();
-
-        // Two phases. Phase 1 reads only what the edition collapse needs, for
-        // every recent book (~300k rows); phase 2 loads the display columns —
-        // subjects, series, author names, the ownership EXISTS — for just the
-        // rows being returned. Fetching everything for every row first took ~4.4 s
-        // on the server vs ~0.7 s, to then throw most of it away.
-        var candidates = await _db.Books
-            .AsNoTracking()
-            .Where(b => (!starredOnly || b.Author.Priority >= 1)
-                     && !b.Suppressed
-                     // Foreign titles never belong on the releases pages. Suppressed
-                     // is meant to cover them too, but a foreign book whose Suppressed
-                     // flag drifted off would otherwise leak through — exclude on the
-                     // foreign flag directly.
-                     && !b.Foreign
-                     && b.FirstPublishYear != null
-                     && b.FirstPublishYear >= cutoffYear)
-            .Select(b => new
-            {
-                b.Id, b.Title, b.NormalizedTitle, b.FirstPublishYear, b.CreatedAt,
-                // Resolve a linked (alternate/pen-name) author to its CANONICAL so a
-                // book catalogued under two records of the same person (e.g. two
-                // records the user has linked) collapses to ONE release row
-                // instead of showing once per record.
-                AuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId,
-            })
-            .ToListAsync(ct);
-
-        // Collapse every edition of the same title (same author) to ONE row so a
-        // book that OpenLibrary lists as 17 separate works/editions doesn't appear
-        // 17 times. Keep the EARLIEST record — earliest added (CreatedAt; nulls
-        // count as "earliest", i.e. predating tracking), then earliest published —
-        // so a title we already had never resurfaces as new in a later month.
-        // Drop the whole group when any edition of the title is flagged.
-        var keptIds = candidates
-            .GroupBy(r => ReleaseGroupKey(r.AuthorId, r.NormalizedTitle, r.Title))
-            .Where(g => !flaggedKeys.Contains(g.Key))
-            .Select(g => g
-                .OrderBy(r => r.CreatedAt ?? DateTime.MinValue)
-                .ThenBy(r => r.FirstPublishYear ?? int.MaxValue)
-                .First())
-            .Where(r => (minYear is null || r.FirstPublishYear >= minYear)
-                     && (maxYear is null || r.FirstPublishYear <= maxYear))
-            .Select(r => r.Id)
-            .ToList();
+        // Two phases: pick the one kept edition per title (in SQL where possible),
+        // then load display columns — subjects, series, author names, the
+        // ownership EXISTS — for just those rows. Loading everything for all
+        // ~300k recent books first took ~4.4 s on the server alone.
+        var keptIds = _db.Database.IsSqlServer()
+            ? await RecentReleaseIdsSqlAsync(starredOnly, cutoffYear, minYear, maxYear, ct)
+            : await RecentReleaseIdsInMemoryAsync(starredOnly, cutoffYear, minYear, maxYear, ct);
 
         var details = new List<RecentReleaseRow>(keptIds.Count);
         foreach (var chunk in keptIds.Chunk(5000))
@@ -1473,6 +1423,110 @@ public class BooksController : ControllerBase
             .ThenBy(r => r.Title)
             .ToList();
     }
+
+    // The edition collapse in SQL (SQL Server): only the kept ids leave the
+    // database, instead of ~300k candidate rows collapsed in memory (~0.6-1.6 s
+    // vs several seconds on the live catalogue). Mirrors the in-memory version
+    // below exactly: group key = canonical author + (NormalizedTitle, else the
+    // lower-cased trimmed Title), compared ordinally — BIN2 collation plus a
+    // sentinel so case and trailing spaces count, as in .NET; keep the earliest
+    // added (null first), then earliest published, then lowest id; drop a group
+    // when ANY edition (any year) is Suppressed or Foreign; then the year range.
+    private async Task<List<int>> RecentReleaseIdsSqlAsync(
+        bool starredOnly, int cutoffYear, int? minYear, int? maxYear, CancellationToken ct)
+    {
+        static Microsoft.Data.SqlClient.SqlParameter P(string name, object? value) =>
+            new(name, System.Data.SqlDbType.Int) { Value = value ?? DBNull.Value };
+        return await _db.Database.SqlQueryRaw<int>("""
+            WITH k AS (
+                SELECT b.Id, b.CreatedAt, b.FirstPublishYear, b.Suppressed, b.[Foreign], a.Priority,
+                       COALESCE(a.LinkedToAuthorId, b.AuthorId) AS CanonId,
+                       (COALESCE(b.NormalizedTitle, LOWER(LTRIM(RTRIM(b.Title)))) + N'|') COLLATE Latin1_General_BIN2 AS TKey
+                FROM Books b JOIN Authors a ON a.Id = b.AuthorId
+            ), flagged AS (
+                SELECT DISTINCT CanonId, TKey FROM k WHERE Suppressed = 1 OR [Foreign] = 1
+            ), cand AS (
+                SELECT Id, FirstPublishYear, CanonId, TKey,
+                       ROW_NUMBER() OVER (PARTITION BY CanonId, TKey
+                           ORDER BY CASE WHEN CreatedAt IS NULL THEN 0 ELSE 1 END, CreatedAt,
+                                    ISNULL(FirstPublishYear, 2147483647), Id) AS rn
+                FROM k
+                WHERE Suppressed = 0 AND [Foreign] = 0
+                  AND FirstPublishYear IS NOT NULL AND FirstPublishYear >= @cutoff
+                  AND (@starredOnly = 0 OR Priority >= 1)
+            )
+            SELECT c.Id AS [Value] FROM cand c
+            WHERE c.rn = 1
+              AND (@minYear IS NULL OR c.FirstPublishYear >= @minYear)
+              AND (@maxYear IS NULL OR c.FirstPublishYear <= @maxYear)
+              AND NOT EXISTS (SELECT 1 FROM flagged f WHERE f.CanonId = c.CanonId AND f.TKey = c.TKey)
+            """,
+            P("@cutoff", cutoffYear), P("@starredOnly", starredOnly ? 1 : 0),
+            P("@minYear", minYear), P("@maxYear", maxYear))
+            .ToListAsync(ct);
+    }
+
+    // Provider-neutral version of the same collapse (used where the SQL above
+    // can't run, e.g. the SQLite test database).
+    private async Task<List<int>> RecentReleaseIdsInMemoryAsync(
+        bool starredOnly, int cutoffYear, int? minYear, int? maxYear, CancellationToken ct)
+    {
+        // A title is hidden from the releases pages if ANY of its editions is flagged
+        // Suppressed or Foreign — flagging one edition takes the whole title down, so a
+        // duplicate edition that never got the flag can't leak the title back in. Built
+        // from every flagged book (no year cutoff) so an old flagged edition still
+        // suppresses a newer clean duplicate of the same title.
+        var flaggedKeys = (await _db.Books
+                .AsNoTracking()
+                .Where(b => b.Suppressed || b.Foreign)
+                .Select(b => new { CanonicalAuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId, b.NormalizedTitle, b.Title })
+                .ToListAsync(ct))
+            .Select(b => ReleaseGroupKey(b.CanonicalAuthorId, b.NormalizedTitle, b.Title))
+            .ToHashSet();
+
+        // Only what the collapse needs, for every recent book.
+        var candidates = await _db.Books
+            .AsNoTracking()
+            .Where(b => (!starredOnly || b.Author.Priority >= 1)
+                     && !b.Suppressed
+                     // Foreign titles never belong on the releases pages. Suppressed
+                     // is meant to cover them too, but a foreign book whose Suppressed
+                     // flag drifted off would otherwise leak through — exclude on the
+                     // foreign flag directly.
+                     && !b.Foreign
+                     && b.FirstPublishYear != null
+                     && b.FirstPublishYear >= cutoffYear)
+            .Select(b => new
+            {
+                b.Id, b.Title, b.NormalizedTitle, b.FirstPublishYear, b.CreatedAt,
+                // Resolve a linked (alternate/pen-name) author to its CANONICAL so a
+                // book catalogued under two records of the same person (e.g. two
+                // records the user has linked) collapses to ONE release row
+                // instead of showing once per record.
+                AuthorId = b.Author.LinkedToAuthorId ?? b.AuthorId,
+            })
+            .ToListAsync(ct);
+
+        // Collapse every edition of the same title (same author) to ONE row so a
+        // book that OpenLibrary lists as 17 separate works/editions doesn't appear
+        // 17 times. Keep the EARLIEST record — earliest added (CreatedAt; nulls
+        // count as "earliest", i.e. predating tracking), then earliest published —
+        // so a title we already had never resurfaces as new in a later month.
+        // Drop the whole group when any edition of the title is flagged.
+        return candidates
+            .GroupBy(r => ReleaseGroupKey(r.AuthorId, r.NormalizedTitle, r.Title))
+            .Where(g => !flaggedKeys.Contains(g.Key))
+            .Select(g => g
+                .OrderBy(r => r.CreatedAt ?? DateTime.MinValue)
+                .ThenBy(r => r.FirstPublishYear ?? int.MaxValue)
+                .ThenBy(r => r.Id) // deterministic tie-break, same as the SQL path
+                .First())
+            .Where(r => (minYear is null || r.FirstPublishYear >= minYear)
+                     && (maxYear is null || r.FirstPublishYear <= maxYear))
+            .Select(r => r.Id)
+            .ToList();
+    }
+
 
     // Manually re-indexes the __unknown quarantine folder into the UnknownFiles
     // table (the same step sync runs as Phase 4). Returns diagnostics so it's
