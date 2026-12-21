@@ -40,6 +40,15 @@ public sealed class DuplicateContentArchiveService
     private readonly ILogger<DuplicateContentArchiveService> _log;
     private volatile bool _isRunning;
     private volatile string? _currentMessage;
+
+    // Groups already verified and left alone (content differs / unverifiable /
+    // fewer than two real copies), keyed by book id → fingerprint of the group's
+    // files and the threshold at the time. A group whose fingerprint is unchanged
+    // has nothing new to say, so it isn't re-read: without this every hourly run
+    // re-extracted the text of the same groups and re-logged the same verdicts
+    // (production: 24 groups × every run). In memory on this singleton, so a
+    // restart costs one full re-check. Only touched by the single running job.
+    private readonly Dictionary<int, string> _settledGroups = new();
     private DuplicateContentArchiveSummary? _lastResult;
 
     public DuplicateContentArchiveService(
@@ -102,15 +111,21 @@ public sealed class DuplicateContentArchiveService
             .GroupBy(f => f.BookId!.Value)
             .Where(g => g.Count() > 1)
             .Select(g => g.Key)
-            .Take(maxPerRun)
+            .OrderBy(id => id)
             .ToListAsync(ct);
 
-        int considered = 0, groupsArchived = 0, groupsSkipped = 0, filesArchived = 0, warnings = 0;
+        // Forget groups that are no longer duplicates.
+        var live = bookIds.ToHashSet();
+        foreach (var gone in _settledGroups.Keys.Where(k => !live.Contains(k)).ToList())
+            _settledGroups.Remove(gone);
+
+        int considered = 0, unchanged = 0, groupsArchived = 0, groupsSkipped = 0, filesArchived = 0, warnings = 0;
         foreach (var bookId in bookIds)
         {
             ct.ThrowIfCancellationRequested();
-            considered++;
-            _currentMessage = $"Checking content {considered}/{bookIds.Count}";
+            // The cap counts groups actually re-read, so settled ones never
+            // crowd out groups that need checking.
+            if (considered >= maxPerRun) break;
 
             var files = await db.LocalBookFiles
                 .Include(f => f.Book)
@@ -118,13 +133,22 @@ public sealed class DuplicateContentArchiveService
                 .Where(ArchivePolicy.NotUnder(archiveLeaf))
                 .ToListAsync(ct);
 
+            var fingerprint = Fingerprint(files, threshold);
+            if (_settledGroups.TryGetValue(bookId, out var seen) && seen == fingerprint)
+            {
+                unchanged++;
+                continue;
+            }
+            considered++;
+            _currentMessage = $"Checking content {considered} (of up to {Math.Min(maxPerRun, bookIds.Count)})";
+
             // Resolve each row to a real, readable ebook copy; drop phantom/folder
             // rows so they never count as a copy — same rule as the Duplicates page.
             var copies = files
                 .Select(f => new { File = f, Resolved = ResolveCopy(f.FullPath) })
                 .Where(x => x.Resolved.IsReal)
                 .ToList();
-            if (copies.Count < 2) continue;
+            if (copies.Count < 2) { _settledGroups[bookId] = fingerprint; continue; }
 
             var keeper = copies
                 .OrderBy(c => c.File.IntegrityOk == false ? 1 : 0)
@@ -161,7 +185,8 @@ public sealed class DuplicateContentArchiveService
                 source: "verify-archive-duplicates", bookId: bookId);
             await db.SaveChangesAsync(ct);
 
-            if (!allMatch) { groupsSkipped++; continue; }
+            if (!allMatch) { groupsSkipped++; _settledGroups[bookId] = fingerprint; continue; }
+            _settledGroups.Remove(bookId);
 
             groupsArchived++;
             foreach (var extra in extras)
@@ -182,12 +207,19 @@ public sealed class DuplicateContentArchiveService
 
         var summary = new DuplicateContentArchiveSummary(considered, groupsArchived, groupsSkipped, filesArchived, warnings);
         _log.LogInformation(
-            "verify-archive-duplicates done — considered {Considered}, archived {Archived} group(s) ({Files} file(s)), " +
+            "verify-archive-duplicates done — considered {Considered} ({Unchanged} unchanged since last verdict, not re-read), archived {Archived} group(s) ({Files} file(s)), " +
             "skipped {Skipped} group(s) (content mismatch/unverifiable), {Warnings} warning(s)",
-            considered, groupsArchived, groupsSkipped, filesArchived, warnings);
+            considered, unchanged, groupsArchived, groupsSkipped, filesArchived, warnings);
         _currentMessage = $"Done — archived {groupsArchived} of {considered} group(s), {groupsSkipped} skipped (content differs)";
         return summary;
     }
+
+    // Identity of a group's live file set + the threshold it was judged against:
+    // any added/removed/rewritten copy, or a threshold change, re-opens the group.
+    internal static string Fingerprint(IEnumerable<LocalBookFile> files, double threshold) =>
+        threshold.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" +
+        string.Join(";", files.OrderBy(f => f.Id)
+            .Select(f => $"{f.Id}:{f.SizeBytes}:{f.ModifiedAt.Ticks}"));
 
     private static async Task<double> LoadThresholdAsync(LibraryDbContext db, CancellationToken ct)
     {

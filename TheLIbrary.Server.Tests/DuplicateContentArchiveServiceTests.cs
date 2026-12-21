@@ -131,6 +131,36 @@ public sealed class DuplicateContentArchiveServiceTests : IDisposable
         Assert.Contains("%", checkLine.Detail);
     }
 
+    // A group left untouched is not re-read (or re-logged) on the next run while
+    // its files are unchanged — every hourly run used to re-extract the same
+    // groups' text. A changed copy re-opens it.
+    [Fact]
+    public async Task Unchanged_Mismatched_Group_Is_Not_Rechecked_Until_A_File_Changes()
+    {
+        var (dbName, _, _) = await SeedTwoCopyBookAsync(SharedBody("alpha-topic"), SharedBody("zzz-unrelated-topic"));
+        var sut = CreateService(dbName);
+        LibraryDbContext Ctx() => new(new DbContextOptionsBuilder<LibraryDbContext>().UseInMemoryDatabase(dbName).Options);
+
+        var first = await sut.RunForTestsAsync(CancellationToken.None);
+        Assert.Equal(1, first.GroupsConsidered);
+        Assert.Equal(1, first.GroupsSkippedMismatch);
+
+        var second = await sut.RunForTestsAsync(CancellationToken.None);
+        Assert.Equal(0, second.GroupsConsidered);
+        await using (var db = Ctx())
+            Assert.Equal(1, await db.ActivityLog.CountAsync(a => a.Action == "verify-archive-duplicates"));
+
+        // A copy rewritten on disk (sync updates its size/mtime) → checked again.
+        await using (var db = Ctx())
+        {
+            var f = await db.LocalBookFiles.SingleAsync(x => x.Id == 2);
+            f.ModifiedAt = f.ModifiedAt.AddMinutes(1);
+            await db.SaveChangesAsync();
+        }
+        var third = await sut.RunForTestsAsync(CancellationToken.None);
+        Assert.Equal(1, third.GroupsConsidered);
+    }
+
     [Fact]
     public async Task Unreadable_Extra_Is_Treated_As_Unverifiable_And_Skips_The_Group()
     {
