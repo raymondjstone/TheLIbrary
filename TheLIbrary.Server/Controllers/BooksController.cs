@@ -1355,14 +1355,22 @@ public class BooksController : ControllerBase
     // Books from starred authors (Priority >= 1) published in the last 5 years,
     // sorted by year descending then title. Excludes books whose normalized title
     // matches an earlier work by the same author so only genuinely new titles appear.
+    //
+    // Optional minYear/maxYear narrow the RESULT by the kept row's publish year,
+    // applied after the edition collapse — exactly what the page's own year boxes
+    // do client-side, so the rows are the same, just not all shipped. The "all"
+    // page opens on the current year: without this it downloaded every tracked
+    // author's last 5 years (~260k rows, ~16 MB compressed, ~10 s) to show ~5k.
     [HttpGet("recent-releases")]
-    public Task<IReadOnlyList<RecentReleaseRow>> RecentReleases(CancellationToken ct)
-        => RecentReleasesQuery(starredOnly: true, ct);
+    public Task<IReadOnlyList<RecentReleaseRow>> RecentReleases(
+        [FromQuery] int? minYear, [FromQuery] int? maxYear, CancellationToken ct)
+        => RecentReleasesQuery(starredOnly: true, minYear, maxYear, ct);
 
     // Same as recent-releases but includes all tracked authors, not just starred ones.
     [HttpGet("recent-releases/all")]
-    public Task<IReadOnlyList<RecentReleaseRow>> RecentReleasesAll(CancellationToken ct)
-        => RecentReleasesQuery(starredOnly: false, ct);
+    public Task<IReadOnlyList<RecentReleaseRow>> RecentReleasesAll(
+        [FromQuery] int? minYear, [FromQuery] int? maxYear, CancellationToken ct)
+        => RecentReleasesQuery(starredOnly: false, minYear, maxYear, ct);
 
     // The releases pages collapse every edition of a title (same author + normalized
     // title) into ONE row. Build the de-dup key the same way everywhere so the flagged
@@ -1371,7 +1379,8 @@ public class BooksController : ControllerBase
     private static string ReleaseGroupKey(int authorId, string? normalizedTitle, string title)
         => $"{authorId}\0{normalizedTitle ?? title.Trim().ToLowerInvariant()}";
 
-    private async Task<IReadOnlyList<RecentReleaseRow>> RecentReleasesQuery(bool starredOnly, CancellationToken ct)
+    private async Task<IReadOnlyList<RecentReleaseRow>> RecentReleasesQuery(
+        bool starredOnly, int? minYear, int? maxYear, CancellationToken ct)
     {
         var cutoffYear = DateTime.UtcNow.Year - 5;
 
@@ -1431,6 +1440,8 @@ public class BooksController : ControllerBase
                 .OrderBy(r => r.CreatedAt ?? DateTime.MinValue)
                 .ThenBy(r => r.FirstPublishYear ?? int.MaxValue)
                 .First())
+            .Where(r => (minYear is null || r.FirstPublishYear >= minYear)
+                     && (maxYear is null || r.FirstPublishYear <= maxYear))
             .OrderByDescending(r => r.CreatedAt ?? DateTime.MinValue)
             .ThenByDescending(r => r.FirstPublishYear)
             .ThenBy(r => r.Title)

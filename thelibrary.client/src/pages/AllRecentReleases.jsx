@@ -101,17 +101,23 @@ function FileCandidatesPanel({ bookId, onLink }) {
     )
 }
 
-let cachedReleases = null
+// Last fetched year range and its rows, so returning to the page shows them at once.
+let cachedReleases = null // { key, data }
+const rangeKey = (min, max) => `${min}|${max}`
+// A year box is sent to the server only when empty or a full 4-digit year; a
+// half-typed value keeps the current rows (the client-side filter still applies).
+const isYearOrEmpty = (v) => v === '' || /^\d{4}$/.test(v)
 
 export default function AllRecentReleases() {
-    const [releases, setReleases] = useState(cachedReleases)
+    // Default the year filter to the current year only, so the page opens showing
+    // just this year's releases; clear either box to widen the range.
+    const currentYear = String(new Date().getFullYear())
+    const [releases, setReleases] = useState(() =>
+        cachedReleases?.key === rangeKey(currentYear, currentYear) ? cachedReleases.data : null)
     const [error, setError] = useState(null)
     const [nzbSites, setNzbSites] = useState([])
     const [searchQuery, setSearchQuery] = useState('')
     const [genreFilter, setGenreFilter] = useState('')
-    // Default the year filter to the current year only, so the page opens showing
-    // just this year's releases; clear either box to widen the range.
-    const currentYear = String(new Date().getFullYear())
     const [minYear, setMinYear] = useState(currentYear)
     const [maxYear, setMaxYear] = useState(currentYear)
     const [expandedCandidates, setExpandedCandidates] = useState(new Set())
@@ -141,24 +147,44 @@ export default function AllRecentReleases() {
         })
     }
 
-    const load = async () => {
+    // The server applies the year range (after its edition collapse, the same rule
+    // as the filter below), so the default current-year view no longer downloads
+    // every tracked author's last five years (~260k rows) to show a few thousand.
+    const loadSeq = useRef(0)
+    const load = async (min, max) => {
+        const mine = ++loadSeq.current
         setError(null)
         try {
-            const r = await fetch('/api/books/recent-releases/all')
+            const qs = new URLSearchParams()
+            if (min) qs.set('minYear', min)
+            if (max) qs.set('maxYear', max)
+            const q = qs.toString()
+            const r = await fetch('/api/books/recent-releases/all' + (q ? `?${q}` : ''))
             if (!r.ok) {
                 const body = await r.text().catch(() => '')
                 throw new Error(`${r.status} ${r.statusText} ${body}`.trim())
             }
             const data = await r.json()
-            cachedReleases = data
+            if (mine !== loadSeq.current) return // a newer range was requested meanwhile
+            cachedReleases = { key: rangeKey(min, max), data }
             setReleases(data)
         } catch (e) {
-            if (!cachedReleases) setReleases([])
+            if (mine !== loadSeq.current) return
+            setReleases(prev => prev ?? [])
             setError(String(e.message || e))
         }
     }
 
-    useEffect(() => { load() }, [])
+    // Refetch when the year range settles on a valid value: immediately on first
+    // load, debounced while typing.
+    const firstLoad = useRef(true)
+    useEffect(() => {
+        if (!isYearOrEmpty(minYear) || !isYearOrEmpty(maxYear)) return
+        const delay = firstLoad.current ? 0 : 400
+        firstLoad.current = false
+        const t = setTimeout(() => load(minYear, maxYear), delay)
+        return () => clearTimeout(t)
+    }, [minYear, maxYear])
 
     const allGenres = useMemo(() => {
         if (!releases) return []
@@ -251,7 +277,7 @@ export default function AllRecentReleases() {
             })
             if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText)
             setReleases(prev => prev?.map(b => b.id === book.id ? { ...b, owned: true } : b))
-            if (cachedReleases) cachedReleases = cachedReleases.map(b => b.id === book.id ? { ...b, owned: true } : b)
+            if (cachedReleases) cachedReleases = { ...cachedReleases, data: cachedReleases.data.map(b => b.id === book.id ? { ...b, owned: true } : b) }
         } catch (e) {
             alert(`Link failed: ${e.message}`)
         }

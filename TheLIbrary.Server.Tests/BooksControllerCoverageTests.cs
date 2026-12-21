@@ -97,8 +97,36 @@ public class BooksControllerCoverageTests
         Assert.NotNull(await c.Genres(default));
         Assert.NotNull(await c.Foreign(default));
         Assert.NotNull(await c.Manual(default));
-        Assert.NotEmpty(await c.RecentReleases(default));
-        Assert.NotNull(await c.RecentReleasesAll(default));
+        Assert.NotEmpty(await c.RecentReleases(null, null, default));
+        Assert.NotNull(await c.RecentReleasesAll(null, null, default));
+    }
+
+    // The year range filters the KEPT edition after the edition collapse, exactly
+    // like the page's own year boxes did client-side: a title first added under
+    // an earlier-year edition must not reappear through a newer edition.
+    [Fact]
+    public async Task RecentReleases_Year_Range_Applies_After_Edition_Collapse()
+    {
+        using var rdb = new RelationalTestDb();
+        var year = DateTime.UtcNow.Year;
+        await using (var s = rdb.NewContext())
+        {
+            s.Authors.Add(new Author { Id = 1, Name = "Writer A", Priority = 1 });
+            s.Books.AddRange(
+                // Same title, two editions: the earlier-added one is from last year.
+                new Book { Id = 1, AuthorId = 1, OpenLibraryWorkKey = "OL1W", Title = "Same Story", NormalizedTitle = "same story", FirstPublishYear = year - 1, CreatedAt = DateTime.UtcNow.AddDays(-30) },
+                new Book { Id = 2, AuthorId = 1, OpenLibraryWorkKey = "OL2W", Title = "Same Story", NormalizedTitle = "same story", FirstPublishYear = year, CreatedAt = DateTime.UtcNow.AddDays(-1) },
+                new Book { Id = 3, AuthorId = 1, OpenLibraryWorkKey = "OL3W", Title = "New Story", NormalizedTitle = "new story", FirstPublishYear = year, CreatedAt = DateTime.UtcNow });
+            await s.SaveChangesAsync();
+        }
+        await using var db = rdb.NewContext();
+        var c = NewController(db);
+
+        var thisYear = await c.RecentReleasesAll(year, year, default);
+        Assert.Equal(new[] { 3 }, thisYear.Select(r => r.Id).ToArray());
+
+        var all = await c.RecentReleases(null, null, default);
+        Assert.Equal(new[] { 1, 3 }, all.Select(r => r.Id).OrderBy(i => i).ToArray());
     }
 
     [Fact]

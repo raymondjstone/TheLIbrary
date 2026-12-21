@@ -2549,8 +2549,8 @@ as local time and show them an hour out during BST.
 | GET    | `/api/books/missing/export` | CSV download of the full missing-works list |
 | GET    | `/api/books/{id}/file-candidates` | Up to 20 fuzzy-scored file candidates for a missing book — author's unmatched `LocalBookFile` records first, then files in the `__unknown` quarantine folder(s) |
 | POST   | `/api/books/{id}/link-file` | Link a candidate file to a book (by `FileId` or raw `FilePath`); optionally move the file into the author's library folder (`Move: true`). The file must be inside an enabled library location or the quarantine, and not archived; a path with `.`/`..` segments is refused. A move goes to `<location>/<author's existing folder>/<file>` with a collision-free name, the same placement as the other assign actions |
-| GET    | `/api/books/recent-releases` | Works published in the last 5 years (starred authors) |
-| GET    | `/api/books/recent-releases/all` | Works published in the last 5 years (all authors) |
+| GET    | `/api/books/recent-releases` | Works published in the last 5 years (starred authors). Optional `?minYear=&maxYear=` narrow the result by the kept edition's publish year, applied after the edition collapse |
+| GET    | `/api/books/recent-releases/all` | Works published in the last 5 years (all authors). Same optional `minYear`/`maxYear`; the All Releases page sends its year boxes, so its default current-year view loads only that year |
 | GET    | `/api/books/duplicates` | Books matched to more than one local file folder |
 | POST   | `/api/books/duplicates/actions` | Archive or delete selected duplicate files from disk. An `archiveFolderName` override follows the same rules as the archive-folder setting (a folder name or an absolute path, no `..`) |
 | GET    | `/api/books/genres` | All distinct subject tags sorted by frequency |
