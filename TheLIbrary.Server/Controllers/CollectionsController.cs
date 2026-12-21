@@ -22,7 +22,14 @@ public class CollectionsController : ControllerBase
     // prod). A database-side STRING_SPLIT was measured and is far slower (~100s),
     // so the in-memory aggregate stays and its result is cached instead —
     // genre totals drift slowly, a few minutes stale is fine.
+    //
+    // Stale-while-revalidate: past the TTL the last result is still served at
+    // once and ONE background rebuild refreshes it. A plain 10-minute expiry
+    // made nearly every visit to the Collections page wait the full ~18 s.
+    // Only the very first build (empty cache) blocks a request.
     private static readonly TimeSpan GenreCacheTtl = TimeSpan.FromMinutes(10);
+    private sealed record GenreSnapshot(IReadOnlyList<GenreTag> Tags, DateTime BuiltAtUtc);
+    private static int _genreRefreshRunning;
     internal const string GenreCacheKey = "collections:genres";
     // GetOrCreateAsync doesn't serialise its factory: concurrent misses each ran
     // the ~17s aggregate. One rebuild at a time; latecomers reuse its result.
@@ -132,15 +139,19 @@ public class CollectionsController : ControllerBase
     [HttpGet("genres")]
     public async Task<IReadOnlyList<GenreTag>> Genres(CancellationToken ct)
     {
-        if (_cache is null) return await ComputeGenresAsync(ct);
-        if (_cache.TryGetValue(GenreCacheKey, out IReadOnlyList<GenreTag>? hit) && hit is not null) return hit;
+        if (_cache is null) return await ComputeGenresAsync(_db, ct);
+        if (_cache.TryGetValue(GenreCacheKey, out GenreSnapshot? hit) && hit is not null)
+        {
+            if (DateTime.UtcNow - hit.BuiltAtUtc > GenreCacheTtl) StartGenreRefresh(_cache);
+            return hit.Tags;
+        }
 
         await GenreBuildLock.WaitAsync(ct);
         try
         {
-            if (_cache.TryGetValue(GenreCacheKey, out hit) && hit is not null) return hit;
-            var built = await ComputeGenresAsync(ct);
-            _cache.Set(GenreCacheKey, built, GenreCacheTtl);
+            if (_cache.TryGetValue(GenreCacheKey, out hit) && hit is not null) return hit.Tags;
+            var built = await ComputeGenresAsync(_db, ct);
+            _cache.Set(GenreCacheKey, new GenreSnapshot(built, DateTime.UtcNow));
             return built;
         }
         finally
@@ -149,11 +160,47 @@ public class CollectionsController : ControllerBase
         }
     }
 
-    private async Task<IReadOnlyList<GenreTag>> ComputeGenresAsync(CancellationToken ct)
+    // Subjects changed (metadata backfill): make the next visit refresh in the
+    // background, still serving the current list meanwhile. Removing the entry
+    // instead would make that visit wait for a full rebuild.
+    internal static void MarkGenresStale(IMemoryCache? cache)
     {
-        var rows = await _db.Books.AsNoTracking()
-            .Where(b => b.Subjects != null && b.Subjects != "" && !b.Suppressed)
-            .Select(b => new { b.Subjects, Owned = b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any() })
+        if (cache?.TryGetValue(GenreCacheKey, out GenreSnapshot? hit) == true && hit is not null)
+            cache.Set(GenreCacheKey, hit with { BuiltAtUtc = DateTime.MinValue });
+    }
+
+    // One background rebuild at a time, on its own scope (the request's
+    // DbContext is gone once the stale result has been returned).
+    private void StartGenreRefresh(IMemoryCache cache)
+    {
+        if (Interlocked.CompareExchange(ref _genreRefreshRunning, 1, 0) != 0) return;
+        var scopes = HttpContext?.RequestServices.GetService<IServiceScopeFactory>();
+        if (scopes is null) { Interlocked.Exchange(ref _genreRefreshRunning, 0); return; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                var built = await ComputeGenresAsync(db, CancellationToken.None);
+                cache.Set(GenreCacheKey, new GenreSnapshot(built, DateTime.UtcNow));
+            }
+            catch { /* keep serving the previous snapshot; next stale hit retries */ }
+            finally { Interlocked.Exchange(ref _genreRefreshRunning, 0); }
+        });
+    }
+
+    private static async Task<IReadOnlyList<GenreTag>> ComputeGenresAsync(LibraryDbContext db, CancellationToken ct)
+    {
+        // Ownership via one left join to the distinct file-linked book ids, not a
+        // per-row EXISTS (which halves the SQL time on ~900k rows).
+        var fileBookIds = db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId).Distinct();
+        var rows = await (
+                from b in db.Books.AsNoTracking()
+                where b.Subjects != null && b.Subjects != "" && !b.Suppressed
+                join f in fileBookIds on (int?)b.Id equals f into fj
+                from f in fj.DefaultIfEmpty()
+                select new { b.Subjects, Owned = b.ManuallyOwned || b.OwnedDifferentEdition || f != null })
             .ToListAsync(ct);
 
         var total = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
