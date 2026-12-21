@@ -48,6 +48,8 @@ builder.Services.AddDbContext<LibraryDbContext>(opt =>
             sql.EnableRetryOnFailure(maxRetryCount: 5);
             sql.CommandTimeout(300);
         });
+        // .TagWith(QueryHints.Recompile) → OPTION (RECOMPILE); see QueryHints.
+        opt.AddInterceptors(new TheLibrary.Server.Data.RecompileHintInterceptor());
     }
 });
 

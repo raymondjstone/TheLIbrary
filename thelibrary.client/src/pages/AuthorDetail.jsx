@@ -615,6 +615,11 @@ export default function AuthorDetail() {
     const [similarSel, setSimilarSel] = useState(() => new Set())
     const [linkingSimilar, setLinkingSimilar] = useState(false)
     const [similarError, setSimilarError] = useState(null)
+    // Loaded separately from the detail (GET /api/authors/{id}/similar): the
+    // name scan behind it is slow and the detail is re-fetched after most actions.
+    // Tagged with the author it belongs to, so another author's list never shows.
+    const [similar, setSimilar] = useState({ authorId: null, list: [] })
+    const similarAuthors = similar.authorId === id ? similar.list : []
     const [suggestionsByFile, setSuggestionsByFile] = useState({})  // { fileId: { inferredTitle, candidates } }
     const [markingAllWanted, setMarkingAllWanted] = useState(false)
     const [bulkBusy, setBulkBusy] = useState(false)
@@ -723,6 +728,7 @@ export default function AuthorDetail() {
             // The link response is the CHILD's detail — reload THIS author.
             const r = await fetch(`/api/authors/${id}`)
             if (r.ok) setData(await r.json())
+            loadSimilar(id)
         } catch (e) {
             setSimilarError(String(e.message ?? e))
         } finally {
@@ -746,6 +752,18 @@ export default function AuthorDetail() {
             .then(setData)
             .catch(err => setData({ error: String(err) }))
     }, [id])
+
+    // Similar-name suggestions: fetched alongside (not blocking) the detail; a
+    // response for an author we've since navigated away from is ignored.
+    const similarFor = useRef(null)
+    const loadSimilar = (authorId) => {
+        similarFor.current = authorId
+        fetch(`/api/authors/${authorId}/similar`)
+            .then(r => r.ok ? r.json() : [])
+            .then(list => { if (similarFor.current === authorId) setSimilar({ authorId, list }) })
+            .catch(() => {})
+    }
+    useEffect(() => { loadSimilar(id) }, [id])
 
     // Whenever the author detail finishes loading (or refreshes), fetch the
     // server-computed suggestions for each unmatched file. The endpoint runs
@@ -1589,7 +1607,7 @@ export default function AuthorDetail() {
                 </div>
             )}
 
-            {!data.linkedTo && data.similarAuthors?.length > 0 && (
+            {!data.linkedTo && similarAuthors.length > 0 && (
                 <div className="callout" style={{ marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
                         <strong>Similar author names</strong>
@@ -1600,7 +1618,7 @@ export default function AuthorDetail() {
                     </div>
                     {similarError && <p className="error" style={{ margin: '0.4rem 0 0' }}>Link failed: {similarError}</p>}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', margin: '0.5rem 0' }}>
-                        {data.similarAuthors.map(s => (
+                        {similarAuthors.map(s => (
                             <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                 <input type="checkbox"
                                        checked={similarSel.has(s.id)}
@@ -1635,7 +1653,7 @@ export default function AuthorDetail() {
                 <LinkAuthorDialog
                     currentAuthorId={Number(id)}
                     onClose={() => setShowLinkDialog(false)}
-                    onLinked={(updated) => { setData(updated); setShowLinkDialog(false) }} />
+                    onLinked={(updated) => { setData(updated); setShowLinkDialog(false); loadSimilar(id) }} />
             )}
 
             {data.bio && (

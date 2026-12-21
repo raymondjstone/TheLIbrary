@@ -649,6 +649,9 @@ public partial class AuthorsController : ControllerBase
         var rawBooks = foldedIds.Count == 0
             ? new()
             : await _db.Books.AsNoTracking()
+                // Per-author plan: book counts range from 1 to ~60k, and a plan
+                // cached for a giant author made every small one scan (QueryHints).
+                .TagWith(QueryHints.Recompile)
                 .Where(b => foldedIds.Contains(b.AuthorId))
                 .OrderBy(b => b.SeriesId == null ? 1 : 0)
                 .ThenBy(b => b.Series!.Name)
@@ -785,8 +788,12 @@ public partial class AuthorsController : ControllerBase
         var rawUnmatched = foldedIds.Count == 0
             ? new()
             : await _db.LocalBookFiles.AsNoTracking()
+                // `f.AuthorId != null && Contains(Value)`, not Contains(AuthorId ?? -1):
+                // the COALESCE form can't seek the AuthorId index, so every author
+                // page scanned LocalBookFiles (~34k reads). Both OR branches now
+                // seek it (the AuthorId == null branch is a handful of rows).
                 .Where(f => f.BookId == null
-                    && (foldedIds.Contains(f.AuthorId ?? -1)
+                    && ((f.AuthorId != null && foldedIds.Contains(f.AuthorId.Value))
                         || (f.AuthorId == null && foldedFolderCandidates.Contains(f.AuthorFolder))))
                 .OrderBy(f => f.TitleFolder)
                 .Select(f => new { f.Id, f.TitleFolder, f.FullPath })
@@ -810,7 +817,7 @@ public partial class AuthorsController : ControllerBase
         // child author was primary on.
         var seriesAuthorIds = new List<int>(foldedIds);
         var associatedSeries = await _db.Series
-            .Where(s => seriesAuthorIds.Contains(s.PrimaryAuthorId ?? -1)
+            .Where(s => (s.PrimaryAuthorId != null && seriesAuthorIds.Contains(s.PrimaryAuthorId.Value))
                      || s.SeriesAuthors.Any(sa => seriesAuthorIds.Contains(sa.AuthorId)))
             .OrderBy(s => s.Name)
             .Select(s => new SeriesSuggestion(s.Id, s.Name, s.PrimaryAuthor != null ? s.PrimaryAuthor.Name : null))
@@ -826,7 +833,11 @@ public partial class AuthorsController : ControllerBase
             .ToList();
 
         var sameNameGroups = await BuildSameNameUnmatchedAsync(a, foldedIds, archiveLeaf, ct);
-        var similarAuthors = await BuildSimilarAuthorsAsync(a, ct);
+        // Similar-name suggestions are served by GET {id}/similar, which the page
+        // loads separately: the name prefilter's LIKE '% surname' can't use an
+        // index (~0.4 s over every author) and this detail endpoint is re-fetched
+        // after most actions on the page.
+        IReadOnlyList<SimilarAuthor>? similarAuthors = null;
 
         return new AuthorDetail(
             a.Id, a.Name, a.OpenLibraryKey, a.CalibreFolderName,
@@ -835,6 +846,15 @@ public partial class AuthorsController : ControllerBase
             books, unmatched, associatedSeries,
             linkedTo, alternates, penNames, a.CalibreScannedAt, sameNameGroups, similarAuthors,
             a.RecommendationRejected);
+    }
+
+    // Not-yet-linked authors whose name resembles this one (link suggestions).
+    [HttpGet("{id:int}/similar")]
+    public async Task<ActionResult<IReadOnlyList<SimilarAuthor>>> Similar(int id, CancellationToken ct)
+    {
+        var a = await _db.Authors.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (a is null) return NotFound();
+        return Ok(await BuildSimilarAuthorsAsync(a, ct));
     }
 
     // Confidence floor for offering an author as a "similar name" link suggestion.
@@ -1023,7 +1043,7 @@ public partial class AuthorsController : ControllerBase
         var folderCandidates = FolderCandidatesFor(author);
         var unmatched = await _db.LocalBookFiles.AsNoTracking()
             .Where(f => f.BookId == null
-                && (foldedIds.Contains(f.AuthorId ?? -1)
+                && ((f.AuthorId != null && foldedIds.Contains(f.AuthorId.Value))
                     || (f.AuthorId == null && folderCandidates.Contains(f.AuthorFolder))))
             .Select(f => new { f.Id, f.TitleFolder, f.NormalizedTitle })
             .ToListAsync(ct);

@@ -248,16 +248,16 @@ public class AuthorsControllerIntegrationTests
         });
         using var client = factory.CreateClient();
 
-        var detail = await client.GetFromJsonAsync<AuthorsController.AuthorDetail>("/api/authors/1");
-        Assert.NotNull(detail!.SimilarAuthors);
-        var ids = detail.SimilarAuthors!.Select(s => s.Id).ToHashSet();
+        var similar = await client.GetFromJsonAsync<List<AuthorsController.SimilarAuthor>>("/api/authors/1/similar");
+        Assert.NotNull(similar);
+        var ids = similar!.Select(s => s.Id).ToHashSet();
         Assert.Contains(2, ids);
         Assert.Contains(3, ids);
         Assert.DoesNotContain(1, ids);   // not self
         Assert.DoesNotContain(4, ids);   // already linked to another
         Assert.DoesNotContain(5, ids);   // not similar
         // Highest similarity first; exact homonym scores 1.0.
-        Assert.Equal(1.0, detail.SimilarAuthors!.First(s => s.Id == 3).Score, 3);
+        Assert.Equal(1.0, similar.First(s => s.Id == 3).Score, 3);
     }
 
     [Fact]
@@ -283,9 +283,10 @@ public class AuthorsControllerIntegrationTests
         Assert.False(child.IsPenName);
 
         // And 2 no longer shows up as a suggestion on 1's page (it's now linked).
+        var similar = await client.GetFromJsonAsync<List<AuthorsController.SimilarAuthor>>("/api/authors/1/similar");
+        Assert.DoesNotContain(similar!, s => s.Id == 2);
         var detail = await client.GetFromJsonAsync<AuthorsController.AuthorDetail>("/api/authors/1");
-        Assert.DoesNotContain(detail!.SimilarAuthors ?? new List<AuthorsController.SimilarAuthor>(), s => s.Id == 2);
-        Assert.Contains(detail.Alternates, a => a.Id == 2); // shown as a folded-in alternate instead
+        Assert.Contains(detail!.Alternates, a => a.Id == 2); // shown as a folded-in alternate instead
     }
 
     [Fact]
