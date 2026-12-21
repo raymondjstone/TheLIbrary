@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useShowMore } from '../useShowMore.js'
+import ShowMoreBar from '../components/ShowMoreBar.jsx'
+
+const STEP = 200
 
 // Ranks series by how close to complete you are (most-complete-but-unfinished
 // first) and offers one-click "mark every missing volume as Wanted". Reuses the
@@ -43,6 +47,7 @@ export default function SeriesCompletion() {
             (!hideComplete || s.missing > 0) &&
             (!q || s.name.toLowerCase().includes(q) || (s.primaryAuthorName ?? '').toLowerCase().includes(q)))
     }, [rows, query, hideComplete])
+    const { limit, showMore, showAll } = useShowMore(STEP, `${query}|${hideComplete}`)
 
     return (
         <section>
@@ -75,7 +80,7 @@ export default function SeriesCompletion() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filtered.map(s => (
+                            {filtered.slice(0, limit).map(s => (
                                 <tr key={s.id}>
                                     <td><Link to={`/series?q=${encodeURIComponent(s.name)}`}>{s.name}</Link></td>
                                     <td>{s.primaryAuthorId
@@ -103,6 +108,9 @@ export default function SeriesCompletion() {
                         </tbody>
                     </table>
             }
+            {filtered && filtered.length > 0 && (
+                <ShowMoreBar shown={Math.min(limit, filtered.length)} total={filtered.length} step={STEP} onMore={showMore} onAll={showAll} />
+            )}
         </section>
     )
 }

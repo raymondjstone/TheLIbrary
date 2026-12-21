@@ -1,11 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useShowMore } from '../useShowMore.js'
+import ShowMoreBar from '../components/ShowMoreBar.jsx'
 import { bookCoverSrc } from '../bookCover.js'
 
 // Books whose titles look like they are not in English. They are also
 // suppressed, so they don't clutter the normal author/missing views. A scan
 // runs the title-language guesser across the library; individual books can be
 // cleared back to English (which also un-suppresses them) if mis-flagged.
+const STEP = 200
+
+// Collapse books that share the same title + author into one row, so a single
+// Confirm / Not-foreign click applies to all of them.
+function groupBooks(books) {
+    const map = new Map()
+    for (const b of books) {
+        const key = `${(b.title || '').trim().toLowerCase()}|${b.authorId}`
+        const g = map.get(key)
+        if (g) g.ids.push(b.id)
+        else map.set(key, { key, rep: b, ids: [b.id] })
+    }
+    return [...map.values()]
+}
+
 export default function ForeignTitles() {
     const [rows, setRows] = useState(null)
     const [error, setError] = useState(null)
@@ -84,21 +101,12 @@ export default function ForeignTitles() {
         }
     }
 
-    // Collapse books that share the same title + author into one row, so a single
-    // Confirm / Not-foreign click applies to all of them.
-    const groupBooks = (books) => {
-        const map = new Map()
-        for (const b of books) {
-            const key = `${(b.title || '').trim().toLowerCase()}|${b.authorId}`
-            const g = map.get(key)
-            if (g) g.ids.push(b.id)
-            else map.set(key, { key, rep: b, ids: [b.id] })
-        }
-        return [...map.values()]
-    }
-
-    const unconfirmed = rows ? groupBooks(rows.filter(b => !b.confirmed)) : []
-    const confirmed   = rows ? groupBooks(rows.filter(b =>  b.confirmed)) : []
+    // Grouped once per change of rows (not on every busy-flag render), and each
+    // table renders STEP rows at a time: ~15k rows all at once made the page slow.
+    const unconfirmed = useMemo(() => rows ? groupBooks(rows.filter(b => !b.confirmed)) : [], [rows])
+    const confirmed   = useMemo(() => rows ? groupBooks(rows.filter(b =>  b.confirmed)) : [], [rows])
+    const unconfirmedCap = useShowMore(STEP)
+    const confirmedCap = useShowMore(STEP)
 
     // Confirm every currently-listed foreign book in one shot (server-side bulk
     // update), then refresh so they move to the Confirmed section.
@@ -121,7 +129,7 @@ export default function ForeignTitles() {
     // A render helper, not a component: defined inside the page it was a new
     // component type every render, so React tore down and rebuilt both tables
     // (losing scroll/focus) on each busy-flag change.
-    const renderBookTable = ({ groups, caption, showConfirmAll }) => (
+    const renderBookTable = ({ groups, caption, showConfirmAll, cap }) => (
         <>
             <h3 style={{ marginTop: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 {caption}
@@ -151,7 +159,7 @@ export default function ForeignTitles() {
                         </tr>
                     </thead>
                     <tbody>
-                        {groups.map(g => {
+                        {groups.slice(0, cap.limit).map(g => {
                             const b = g.rep
                             const groupBusy = g.ids.some(id => busyIds.has(id))
                             return (
@@ -204,6 +212,8 @@ export default function ForeignTitles() {
                     </tbody>
                 </table>
             )}
+            <ShowMoreBar shown={Math.min(cap.limit, groups.length)} total={groups.length} step={STEP}
+                onMore={cap.showMore} onAll={cap.showAll} />
         </>
     )
 
@@ -247,8 +257,8 @@ export default function ForeignTitles() {
 
             {rows !== null && rows.length > 0 && (
                 <>
-                    {renderBookTable({ groups: unconfirmed, caption: "Unconfirmed (auto-flagged)", showConfirmAll: true })}
-                    {renderBookTable({ groups: confirmed, caption: "Confirmed foreign" })}
+                    {renderBookTable({ groups: unconfirmed, caption: "Unconfirmed (auto-flagged)", showConfirmAll: true, cap: unconfirmedCap })}
+                    {renderBookTable({ groups: confirmed, caption: "Confirmed foreign", cap: confirmedCap })}
                 </>
             )}
         </section>
