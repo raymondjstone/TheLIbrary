@@ -13,17 +13,22 @@ export default function TitleSearch() {
     const [error, setError] = useState(null)
     const debounce = useRef(null)
 
+    // A short prefix scans more of the catalogue than a longer one, so responses
+    // can arrive out of order: only the latest search's result may land.
+    const seq = useRef(0)
     const run = async (term) => {
+        const mine = ++seq.current
         const t = term.trim()
-        if (t.length < 2) { setRows(null); setError(null); return }
+        if (t.length < 2) { setRows(null); setError(null); setLoading(false); return }
         setLoading(true); setError(null)
         try {
             const r = await fetch(`/api/books/title-search?q=${encodeURIComponent(t)}`)
             if (!r.ok) throw new Error(r.statusText)
-            setRows(await r.json())
+            const body = await r.json()
+            if (mine === seq.current) setRows(body)
         } catch (e) {
-            setError(String(e.message || e)); setRows([])
-        } finally { setLoading(false) }
+            if (mine === seq.current) { setError(String(e.message || e)); setRows([]) }
+        } finally { if (mine === seq.current) setLoading(false) }
     }
 
     // Debounced search as you type; keeps ?q= in the URL so a search is shareable.

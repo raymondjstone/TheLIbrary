@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import BookEditDialog from './BookEditDialog.jsx'
 import { bookCoverSrc } from '../bookCover.js'
@@ -28,7 +28,11 @@ export default function ManualBooks() {
 
     // A large library has 100k+ manual books, so the list is filtered + PAGED
     // server-side. Filters are debounced and any filter change resets to page 1.
+    // A broad filter on 100k+ rows is slower than a narrow one: only the latest
+    // request's response may land, or stale rows show under the newer filter.
+    const loadSeq = useRef(0)
     const load = () => {
+        const mine = ++loadSeq.current
         setLoading(true); setError(null)
         const p = new URLSearchParams()
         if (titleFilter.trim()) p.set('title', titleFilter.trim())
@@ -40,9 +44,9 @@ export default function ManualBooks() {
         p.set('pageSize', String(PAGE_SIZE))
         fetch(`/api/books/manual?${p}`)
             .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
-            .then(setData)
-            .catch(e => { setError(String(e)); setData({ rows: [], total: 0 }) })
-            .finally(() => setLoading(false))
+            .then(d => { if (mine === loadSeq.current) setData(d) })
+            .catch(e => { if (mine === loadSeq.current) { setError(String(e)); setData({ rows: [], total: 0 }) } })
+            .finally(() => { if (mine === loadSeq.current) setLoading(false) })
     }
 
     useEffect(() => {

@@ -7,17 +7,22 @@ export default function AddAuthorDialog({ initialQuery = '', onAdded, onClose })
     const [busyKey, setBusyKey] = useState(null)
     const [error, setError] = useState(null)
     const debounce = useRef(null)
+    // OpenLibrary searches can take seconds; only the latest query's response
+    // may land, or a slow earlier one overwrites newer results.
+    const seq = useRef(0)
 
     useEffect(() => {
         clearTimeout(debounce.current)
         if (!query.trim()) { setResults(null); return }
+        const mine = ++seq.current
         debounce.current = setTimeout(async () => {
             setError(null)
             try {
                 const r = await fetch(`/api/openlibrary/search-authors?q=${encodeURIComponent(query.trim())}`)
                 if (!r.ok) throw new Error(r.statusText)
-                setResults(await r.json())
-            } catch (e) { setError(String(e)); setResults([]) }
+                const body = await r.json()
+                if (mine === seq.current) setResults(body)
+            } catch (e) { if (mine === seq.current) { setError(String(e)); setResults([]) } }
         }, 400)
         return () => clearTimeout(debounce.current)
     }, [query])
