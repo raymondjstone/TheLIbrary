@@ -165,7 +165,12 @@ public sealed class AuthorDuplicateRemovalService
 
             // Prefer keeping a copy that's linked to a Book so a matched book
             // never loses its only file to a duplicate deletion.
-            var preferKeep = await LinkedPathsAmongAsync(db, files, ct);
+            // Keeper preference only matters among duplicates: a single-file
+            // folder (the common case) skips the DB round trip entirely. This
+            // lookup ran ~21k times per nightly run in production.
+            var preferKeep = files.Count < 2
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                : await LinkedPathsAmongAsync(db, files, ct);
 
             var scan = await ContentDuplicateScanner.ScanAndDeleteAsync(
                 files, _log, msg => _currentMessage = $"{Path.GetFileName(dir)}: {msg}", ct, preferKeep);
