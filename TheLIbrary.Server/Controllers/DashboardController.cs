@@ -55,15 +55,31 @@ public class DashboardController : ControllerBase
             a => a.Status == AuthorStatus.Active
               && (a.NextFetchAt == null || a.NextFetchAt <= now), ct);
 
-        // All four book figures in a single table scan instead of four separate
-        // COUNTs, each with its own owned/EXISTS semi-join over ~1.8M rows.
-        var books = await _db.Books.GroupBy(_ => 1).Select(g => new
-        {
-            Owned = g.Count(b => b.ManuallyOwned || b.OwnedDifferentEdition || b.LocalFiles.Any()),
-            Missing = g.Count(b => !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any()),
-            Wanted = g.Count(b => b.Wanted && !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any()),
-            ReleasesThisYear = g.Count(b => !b.Suppressed && b.FirstPublishYear == year),
-        }).FirstOrDefaultAsync(ct);
+        // All four book figures in a single table scan, with "has a file" decided
+        // ONCE per book by a left join to the distinct file-linked book ids. The
+        // previous form (g.Count(b => … b.LocalFiles.Any())) got its own EXISTS
+        // per COUNT: ~5.7 s / 12M reads on ~2M books vs ~1.2 s / 116k reads.
+        var fileBookIds = _db.LocalBookFiles
+            .Where(l => l.BookId != null)
+            .Select(l => l.BookId)
+            .Distinct();
+        var books = await (
+            from b in _db.Books
+            join f in fileBookIds on (int?)b.Id equals f into fj
+            from f in fj.DefaultIfEmpty()
+            select new
+            {
+                Owned = b.ManuallyOwned || b.OwnedDifferentEdition || f != null,
+                b.Wanted, b.Suppressed, b.FirstPublishYear,
+            })
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Owned = g.Count(x => x.Owned),
+                Missing = g.Count(x => !x.Owned),
+                Wanted = g.Count(x => x.Wanted && !x.Owned),
+                ReleasesThisYear = g.Count(x => !x.Suppressed && x.FirstPublishYear == year),
+            }).FirstOrDefaultAsync(ct);
         var ownedBooks = books?.Owned ?? 0;
         var missingBooks = books?.Missing ?? 0;
         var wantedBooks = books?.Wanted ?? 0;
