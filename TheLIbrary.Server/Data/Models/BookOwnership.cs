@@ -23,4 +23,14 @@ public static class BookOwnership
 
     public static readonly Expression<Func<Book, bool>> NotOwned =
         b => !b.ManuallyOwned && !b.OwnedDifferentEdition && !b.LocalFiles.Any();
+
+    // The owned set as ids (file-linked UNION manual / other-edition), for queries
+    // that only need OWNED books: `.Where(b => BookOwnership.OwnedIds(db).Contains(b.Id))`.
+    // Driving from the ~140k owned ids is several times faster than testing Owned on
+    // each of the ~2M Books rows (the OR with LocalFiles.Any() can't semi-join, so
+    // it seeks LocalBookFiles per row): 1.6 s → 0.7 s for owned subjects on the
+    // live data. Same set as Owned.
+    public static IQueryable<int> OwnedIds(LibraryDbContext db) =>
+        db.LocalBookFiles.Where(l => l.BookId != null).Select(l => l.BookId!.Value)
+            .Union(db.Books.Where(b => b.ManuallyOwned || b.OwnedDifferentEdition).Select(b => b.Id));
 }

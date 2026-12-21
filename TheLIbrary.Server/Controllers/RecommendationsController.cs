@@ -29,8 +29,9 @@ public class RecommendationsController : ControllerBase
     public async Task<IReadOnlyList<AuthorSuggestion>> Get(CancellationToken ct)
     {
         // 1. Taste profile: top genres weighted by how many OWNED books carry them.
+        var ownedIds = BookOwnership.OwnedIds(_db);
         var ownedSubjects = await _db.Books.AsNoTracking()
-            .Where(BookOwnership.Owned).Where(b => b.Subjects != null && b.Subjects != "")
+            .Where(b => ownedIds.Contains(b.Id) && b.Subjects != null && b.Subjects != "")
             .Select(b => b.Subjects!)
             .ToListAsync(ct);
 
