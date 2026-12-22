@@ -21,12 +21,15 @@ public static class SafeMove
     //
     // An identical path is a no-op. A case-only rename ("book.epub" → "Book.epub")
     // is still attempted, so the disk matches the casing the caller records in the
-    // DB; if the filesystem refuses it, it stays a no-op as before.
+    // DB; if the filesystem refuses it, it stays a no-op as before. `overwrite` is
+    // honoured here too: on a case-sensitive filesystem the two names can be
+    // different files, and a caller that asked to overwrite must get the overwrite.
+    // Where they are the same file it makes no difference.
     public static void File(string source, string destination, bool overwrite = false)
     {
         if (FsPath.SameLocation(source, destination))
         {
-            CaseOnlyRename(source, destination, isDirectory: false);
+            CaseOnlyRename(source, destination, isDirectory: false, overwrite);
             return;
         }
         System.IO.File.Move(source, destination, overwrite);
@@ -52,8 +55,9 @@ public static class SafeMove
         }
     }
 
-    // Renames when the paths differ only by case; never deletes anything.
-    private static void CaseOnlyRename(string source, string destination, bool isDirectory)
+    // Renames when the paths differ only by case. Never deletes anything, except that
+    // a file move with overwrite replaces a distinct destination file.
+    private static void CaseOnlyRename(string source, string destination, bool isDirectory, bool overwrite = false)
     {
         string Norm(string p)
         {
@@ -66,7 +70,7 @@ public static class SafeMove
         try
         {
             if (isDirectory) System.IO.Directory.Move(from, to);
-            else System.IO.File.Move(from, to);
+            else System.IO.File.Move(from, to, overwrite);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
