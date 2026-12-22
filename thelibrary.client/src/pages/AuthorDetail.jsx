@@ -149,18 +149,16 @@ function FormatChip({ ext, onPreview, fileId, title }) {
 // Custom series name input — shows all associated series on focus regardless of
 // current value, filters as the user types, and allows free-text for new series.
 function SeriesNamePicker({ value, onChange, options, currentAuthorName }) {
-    const [text, setText] = useState(value)
+    const text = value
     const [open, setOpen] = useState(false)
     const ref = useRef(null)
-
-    useEffect(() => { setText(value) }, [value])
 
     const matches = options.filter(s =>
         !text || s.name.toLowerCase().includes(text.toLowerCase())
     ).slice(0, 40)
 
-    const select = (s) => { setText(s.name); onChange(s.name); setOpen(false) }
-    const clear   = ()  => { setText('');    onChange('');     setOpen(false) }
+    const select = (s) => { onChange(s.name); setOpen(false) }
+    const clear   = ()  => { onChange('');     setOpen(false) }
 
     return (
         <div ref={ref} style={{ position: 'relative', flex: '1 1 160px' }}>
@@ -168,7 +166,7 @@ function SeriesNamePicker({ value, onChange, options, currentAuthorName }) {
                 type="text"
                 placeholder="Series name (blank to clear)"
                 value={text}
-                onChange={e => { setText(e.target.value); onChange(e.target.value); setOpen(true) }}
+                onChange={e => { onChange(e.target.value); setOpen(true) }}
                 onFocus={() => setOpen(true)}
                 onBlur={() => setTimeout(() => setOpen(false), 150)}
                 style={{ width: '100%', padding: '0.2rem 0.4rem', fontSize: '0.85rem', border: '1px solid var(--border)', borderRadius: '4px' }} />
@@ -620,7 +618,7 @@ export default function AuthorDetail() {
     // Tagged with the author it belongs to, so another author's list never shows.
     const [similar, setSimilar] = useState({ authorId: null, list: [] })
     const similarAuthors = similar.authorId === id ? similar.list : []
-    const [suggestionsByFile, setSuggestionsByFile] = useState({})  // { fileId: { inferredTitle, candidates } }
+    const [fetchedSuggestions, setSuggestionsByFile] = useState({})  // { fileId: { inferredTitle, candidates } }
     const [markingAllWanted, setMarkingAllWanted] = useState(false)
     const [bulkBusy, setBulkBusy] = useState(false)
     const [preview, setPreview] = useState(null)  // { fileId, format, title } | null
@@ -743,10 +741,8 @@ export default function AuthorDetail() {
             .catch(() => {})
     }, [])
 
+    // No reset needed: AuthorDetailRoute remounts this page per author.
     useEffect(() => {
-        setData(null)
-        setSuggestionsByFile({})
-        setOpenLibraryByFile({})
         fetch(`/api/authors/${id}`)
             .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
             .then(setData)
@@ -765,13 +761,16 @@ export default function AuthorDetail() {
     }
     useEffect(() => { loadSimilar(id) }, [id])
 
+    // Once nothing is unmatched, suggestions from an earlier fetch no longer apply.
+    const suggestionsByFile = data?.unmatchedLocal?.length ? fetchedSuggestions : {}
+
     // Whenever the author detail finishes loading (or refreshes), fetch the
     // server-computed suggestions for each unmatched file. The endpoint runs
     // the same prefix-strip + series-filename + fuzzy scoring pipeline as the
     // sync matcher, so what's shown here is consistent with how auto-matching
     // would have evaluated each file.
     useEffect(() => {
-        if (!data?.unmatchedLocal?.length) { setSuggestionsByFile({}); return }
+        if (!data?.unmatchedLocal?.length) return
         fetch(`/api/authors/${id}/unmatched/suggestions?top=3`)
             .then(r => r.ok ? r.json() : [])
             .then(list => {
@@ -902,6 +901,9 @@ export default function AuthorDetail() {
     useEffect(() => {
         if (!data?.unmatchedLocal?.length || !data?.books?.length) return
         const norm = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+        // Deliberate: seeds an editable pre-selection from newly loaded data, never
+        // overriding a choice already made, so it can't be derived during render.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setMatchSel(prev => {
             const updates = {}
             for (const u of data.unmatchedLocal) {

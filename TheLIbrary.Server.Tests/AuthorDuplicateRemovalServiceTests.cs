@@ -144,7 +144,7 @@ public class AuthorDuplicateRemovalServiceTests
     }
 
     [Fact]
-    public async Task Collapses_Identical_Copies_Within_An_Archive_Author_Folder()
+    public async Task Never_Deletes_Identical_Copies_Inside_The_Archive()
     {
         var root = Path.Combine(Path.GetTempPath(), $"authordedupe-{Guid.NewGuid():N}");
         var archive = Path.Combine(Path.GetTempPath(), $"authordedupe-arch-{Guid.NewGuid():N}");
@@ -152,8 +152,8 @@ public class AuthorDuplicateRemovalServiceTests
         try
         {
             Directory.CreateDirectory(root);
-            // Archive author folder with the same file piled up across sub-folders
-            // (the _N pattern) plus a genuinely different file that must survive.
+            // Archived files are inert: identical copies piled up in one archive author
+            // folder must all survive, on disk and in the DB.
             var archAuthor = Path.Combine(archive, "Quigley Fenwick");
             Directory.CreateDirectory(Path.Combine(archAuthor, "Damned"));
             Directory.CreateDirectory(Path.Combine(archAuthor, "Call to Arms"));
@@ -179,15 +179,10 @@ public class AuthorDuplicateRemovalServiceTests
 
             var summary = await Run(dbName);
 
-            Assert.Equal(2, summary.ArchiveFilesDeleted);  // two identical copies collapsed, one kept
-            // Exactly one of the three identical copies survives; the different file stays.
-            var survivors = new[] { a1, a2, a3 }.Count(File.Exists);
-            Assert.Equal(1, survivors);
-            Assert.True(File.Exists(other));
-            // (DB-row pruning is asserted by the live-folder tests; here the Windows
-            // temp paths are backslash while the normalised archive path is forward-
-            // slash, so the path-keyed prune is a no-op on the test host only — in
-            // production every path is forward-slash and the rows are pruned.)
+            Assert.Equal(0, summary.FilesDeleted);
+            Assert.All(new[] { a1, a2, a3, other }, f => Assert.True(File.Exists(f)));
+            await using var verify = CreateDb(dbName);
+            Assert.Equal(3, await verify.LocalBookFiles.CountAsync());
         }
         finally
         {

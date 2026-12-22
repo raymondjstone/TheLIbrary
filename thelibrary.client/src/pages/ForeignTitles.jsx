@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useShowMore } from '../useShowMore.js'
 import ShowMoreBar from '../components/ShowMoreBar.jsx'
 import { bookCoverSrc } from '../bookCover.js'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Books whose titles look like they are not in English. They are also
 // suppressed, so they don't clutter the normal author/missing views. A scan
@@ -38,7 +39,7 @@ export default function ForeignTitles() {
             .then(setRows)
             .catch(e => { setError(String(e)); setRows([]) })
     }
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const scan = async () => {
         setScanning(true)

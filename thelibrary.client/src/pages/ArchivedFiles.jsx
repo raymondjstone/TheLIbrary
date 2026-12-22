@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import BookPreview from '../components/BookPreview'
+import { useMountEffect } from '../useMountEffect.js'
 
 const PAGE_SIZE = 25
 
@@ -30,13 +31,13 @@ export default function ArchivedFiles() {
         }
     }
 
-    useEffect(() => {
+    useMountEffect(() => {
         fetch('/api/settings/archive-folder')
             .then(r => r.ok ? r.json() : null)
             .then(body => { if (body?.folderName) setArchiveFolderName(body.folderName) })
             .catch(() => {})
         load()
-    }, [])
+    })
 
     // The best copy to restore is the first file in each group (server orders by
     // the same format preference the dedupe page uses to pick the keeper).

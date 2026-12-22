@@ -1,0 +1,1 @@
+import{o as e,u as t}from"./index-D13Imo48.js";var n=t(e(),1);function r(e){n.useEffect(e,[])}export{r as t};

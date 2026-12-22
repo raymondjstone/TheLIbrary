@@ -88,11 +88,20 @@ export default function IdentifiedBooks() {
             })
             .catch(e => { setError(String(e)); setRows([]) })
     }
+    // Deliberate: refetch when a server-side filter or the page changes; load only
+    // clears the old error synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(load, [authorId, starredOnly, trackedPage, isbnStatusFilter])
     // A new author/starred/ISBN-status filter starts back at the first tracked
     // page — the old page index otherwise points at a totally different (or
-    // nonexistent) slice under the new filter.
-    useEffect(() => { setTrackedPage(0) }, [authorId, starredOnly, isbnStatusFilter])
+    // nonexistent) slice under the new filter. Adjusted during render, so the old
+    // page is never fetched under the new filter.
+    const filterKey = JSON.stringify([authorId, starredOnly, isbnStatusFilter])
+    const [pagedFilterKey, setPagedFilterKey] = useState(filterKey)
+    if (pagedFilterKey !== filterKey) {
+        setPagedFilterKey(filterKey)
+        setTrackedPage(0)
+    }
 
     // For rows that carry an ISBN but no guessed/known title, resolve what title the
     // ISBN would actually end up using (the same OpenLibrary lookup Apply does) and
@@ -105,6 +114,8 @@ export default function IdentifiedBooks() {
             r.isbn && r.bookId == null && !r.matchedTitle && isbnTitles[r.id] === undefined)
         if (need.length === 0) return
         let cancelled = false
+        // Deliberate: marks the rows this effect is about to look up as loading.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setIsbnTitles(prev => {
             const n = { ...prev }
             for (const r of need) n[r.id] = { state: 'loading' }
@@ -1143,7 +1154,7 @@ function RowTable({ rows, busy, expanded, isbnTitles, reassignToIsbnAuthor, togg
 function AuthorEditPopover({ scanId, current, onSave, onClose }) {
     const [query, setQuery] = useState(current)
     const [results, setResults] = useState(null)
-    const [searching, setSearching] = useState(false)
+    const [searching, setSearching] = useState(!!current?.trim())   // the initial query is searched on open
     const [error, setError] = useState(null)
     const debounce = useRef(null)
     const inputRef = useRef(null)
@@ -1152,8 +1163,7 @@ function AuthorEditPopover({ scanId, current, onSave, onClose }) {
 
     useEffect(() => {
         clearTimeout(debounce.current)
-        if (!query.trim()) { setResults(null); return }
-        setSearching(true)
+        if (!query.trim()) return
         debounce.current = setTimeout(async () => {
             try {
                 const r = await fetch(`/api/openlibrary/search-authors?q=${encodeURIComponent(query.trim())}`)
@@ -1181,7 +1191,11 @@ function AuthorEditPopover({ scanId, current, onSave, onClose }) {
                     <input
                         ref={inputRef}
                         value={query}
-                        onChange={e => { setQuery(e.target.value); setError(null) }}
+                        onChange={e => {
+                            const next = e.target.value
+                            setQuery(next); setError(null); setSearching(!!next.trim())
+                            if (!next.trim()) setResults(null)
+                        }}
                         placeholder="Type to search OpenLibrary…"
                         style={{ width: '100%', boxSizing: 'border-box' }} />
                 </div>

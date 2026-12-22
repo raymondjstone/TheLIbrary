@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Books the user holds ONLY as a physical copy: ManuallyOwned, no local ebook
 // file, and NOT marked "got in a different edition". These are the works where a
@@ -29,7 +30,7 @@ export default function PhysicalOnly() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const filtered = useMemo(() => {
         if (!data) return null

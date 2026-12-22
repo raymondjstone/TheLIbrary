@@ -324,27 +324,22 @@ function UnsupportedPane({ format }) {
     )
 }
 
+// Page-by-page viewing needs the tracked-file cbz-pages endpoint, which also serves
+// the individual images; an untracked file has no id to ask for. Keyed by file so
+// switching file starts from a clean loading state.
 function CbzPane({ fileId }) {
+    if (!fileId) return <p className="error" style={{ padding: '1.5rem' }}>Failed to load archive: CBZ page-by-page preview is only available for tracked library files. Use the main file preview link to download.</p>
+    return <CbzPages key={fileId} fileId={fileId} />
+}
+
+function CbzPages({ fileId }) {
     const [pages, setPages] = useState(null)
     const [pageIndex, setPageIndex] = useState(0)
     const [error, setError] = useState(null)
     const [loading, setLoading] = useState(true)
 
-    // For tracked files use the dedicated cbz-pages endpoint (which also serves
-    // individual page images). For untracked files fall back to the streaming
-    // preview URL so we can at least show a raw-bytes error rather than a broken
-    // /api/files/undefined endpoint.
-    const pagesUrl = fileId ? `/api/files/${fileId}/cbz-pages` : null
-
     useEffect(() => {
-        if (!pagesUrl) {
-            setError('CBZ page-by-page preview is only available for tracked library files. Use the main file preview link to download.')
-            setLoading(false)
-            return
-        }
-        setLoading(true)
-        setError(null)
-        fetch(pagesUrl)
+        fetch(`/api/files/${fileId}/cbz-pages`)
             .then(async r => {
                 if (!r.ok) {
                     const body = await r.json().catch(() => ({}))
@@ -378,13 +373,14 @@ function CbzPane({ fileId }) {
 
     // Keyboard controls for page sliding (ArrowLeft / ArrowRight)
     useEffect(() => {
+        const last = (pages?.length ?? 0) - 1
         const handleKeyDown = (e) => {
-            if (e.key === 'ArrowRight') next()
-            else if (e.key === 'ArrowLeft') prev()
+            if (e.key === 'ArrowRight') setPageIndex(i => i < last ? i + 1 : i)
+            else if (e.key === 'ArrowLeft') setPageIndex(i => i > 0 ? i - 1 : i)
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [pages, pageIndex])
+    }, [pages])
 
     if (error) return <p className="error" style={{ padding: '1.5rem' }}>Failed to load archive: {error}</p>
     if (loading) return <p className="subtle" style={{ padding: '1.5rem' }}>Loading archive contents…</p>

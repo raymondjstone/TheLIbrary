@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import AddAuthorDialog from './AddAuthorDialog.jsx'
 import StarRating from '../components/StarRating.jsx'
+import { useMountEffect } from '../useMountEffect.js'
 const PREFS_KEY = 'authors.listPrefs.v1'
 const PAGE_SIZE = 50
 
@@ -36,8 +37,15 @@ export default function Authors() {
 
     useEffect(() => {
         savePrefs({ statusFilter, minPriority, sort, dir, query })
-        setPage(1)   // any filter/sort change resets to page 1
     }, [statusFilter, minPriority, sort, dir, query])
+
+    // Any filter/sort change resets to page 1 (adjusted during render, no effect needed).
+    const filterKey = JSON.stringify([statusFilter, minPriority, sort, dir, query])
+    const [pagedFilterKey, setPagedFilterKey] = useState(filterKey)
+    if (pagedFilterKey !== filterKey) {
+        setPagedFilterKey(filterKey)
+        setPage(1)
+    }
 
     const load = async () => {
         setError(null)
@@ -56,7 +64,7 @@ export default function Authors() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const remove = async (author) => {
         setBusyId(author.id)

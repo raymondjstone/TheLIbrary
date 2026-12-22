@@ -243,13 +243,67 @@ public class SettingsControllerIntegrationTests
         var put = await client.PutAsJsonAsync("/api/settings/isbn-fallbacks",
             new SettingsController.UpdateIsbnFallbacks("  g-key  ", "", "  db-key  ", true, 7));
         var dto = await put.Content.ReadFromJsonAsync<SettingsController.IsbnFallbacksDto>();
-        Assert.Equal("g-key", dto!.GoogleBooksKey);   // trimmed
-        Assert.Equal("db-key", dto.IsbndbKey);
-        Assert.True(dto.GoogleConfigured);
+        Assert.True(dto!.GoogleConfigured);
         Assert.False(dto.HardcoverConfigured);
         Assert.True(dto.IsbndbConfigured);
         Assert.True(dto.LocEnabled);
         Assert.Equal(7, dto.MaxFailedAttempts);
+        Assert.Equal("g-key", await StoredAsync(factory, AppSettingKeys.GoogleBooksApiKey));   // trimmed
+        Assert.Equal("db-key", await StoredAsync(factory, AppSettingKeys.IsbndbApiKey));
+    }
+
+    // ── Credentials are write-only ───────────────────────────────────────────
+
+    private static async Task<string?> StoredAsync(LibraryApiFactory factory, string key)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+        return (await db.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key))?.Value;
+    }
+
+    [Fact]
+    public async Task IsbnFallbacks_Never_Return_Keys_Keep_Blank_And_Clear_On_Request()
+    {
+        using var factory = new LibraryApiFactory();
+        using var client = factory.CreateClient();
+        const string url = "/api/settings/isbn-fallbacks";
+
+        var put = await client.PutAsJsonAsync(url,
+            new SettingsController.UpdateIsbnFallbacks("secret-g", "secret-h", "secret-i", false, 5));
+        Assert.DoesNotContain("secret-", await put.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("secret-", await client.GetStringAsync(url));
+
+        // Blank keeps; the clear flag removes only the key it names.
+        var second = await client.PutAsJsonAsync(url,
+            new SettingsController.UpdateIsbnFallbacks("", null, " ", true, 5, ClearHardcover: true));
+        var dto = await second.Content.ReadFromJsonAsync<SettingsController.IsbnFallbacksDto>();
+        Assert.True(dto!.GoogleConfigured);
+        Assert.False(dto.HardcoverConfigured);
+        Assert.True(dto.IsbndbConfigured);
+        Assert.Equal("secret-g", await StoredAsync(factory, AppSettingKeys.GoogleBooksApiKey));
+        Assert.Equal("", await StoredAsync(factory, AppSettingKeys.HardcoverApiToken));
+    }
+
+    [Fact]
+    public async Task Pushover_Never_Returns_Credentials_Keeps_Blank_And_Clears_On_Request()
+    {
+        using var factory = new LibraryApiFactory();
+        using var client = factory.CreateClient();
+        const string url = "/api/settings/pushover";
+
+        var put = await client.PutAsJsonAsync(url, new { appToken = " secret-t ", userKey = "secret-u" });
+        Assert.DoesNotContain("secret-", await put.Content.ReadAsStringAsync());
+        Assert.DoesNotContain("secret-", await client.GetStringAsync(url));
+
+        await client.PutAsJsonAsync(url, new { appToken = "", userKey = "secret-u2" });
+        Assert.Equal("secret-t", await StoredAsync(factory, AppSettingKeys.PushoverAppToken));
+        Assert.Equal("secret-u2", await StoredAsync(factory, AppSettingKeys.PushoverUserKey));
+
+        var cleared = await client.PutAsJsonAsync(url, new { clear = true });
+        var dto = await cleared.Content.ReadFromJsonAsync<SettingsController.PushoverDto>();
+        Assert.False(dto!.AppTokenSet);
+        Assert.False(dto.UserKeySet);
+        Assert.False(dto.Configured);
     }
 
     // Uses a relational (SQLite) context — like production, and unlike the InMemory

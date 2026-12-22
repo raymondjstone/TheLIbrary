@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 // "Authors you might want to watch" — derived from the genres of books you own
 // plus co-authorship on series you own. Star one (sets priority) to promote it
@@ -17,7 +18,7 @@ export default function Recommendations() {
             setRows(await r.json())
         } catch (e) { setError(String(e.message || e)); setRows([]) }
     }
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const watch = async (a, priority) => {
         setBusyId(a.id)

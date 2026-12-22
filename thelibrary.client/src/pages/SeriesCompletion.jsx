@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useShowMore } from '../useShowMore.js'
 import ShowMoreBar from '../components/ShowMoreBar.jsx'
+import { useMountEffect } from '../useMountEffect.js'
 
 const STEP = 200
 
@@ -24,7 +25,7 @@ export default function SeriesCompletion() {
             setRows(await r.json())
         } catch (e) { setError(String(e.message || e)); setRows([]) }
     }
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const wantMissing = async (s) => {
         if (!confirm(`Mark all ${s.missing} missing volume(s) of "${s.name}" as Wanted?`)) return

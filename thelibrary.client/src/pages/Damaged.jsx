@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import BookPreview from '../components/BookPreview.jsx'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Ebook files the integrity job could not open / convert, or that have fewer
 // than the minimum page count — grouped by book (like the Duplicates page) so
@@ -49,7 +50,7 @@ export default function Damaged() {
             .catch(() => { })
     }
 
-    useEffect(() => {
+    useMountEffect(() => {
         load()
         loadStatus()
         fetch('/api/nzb-sites')
@@ -57,7 +58,7 @@ export default function Damaged() {
             .then(sites => setNzbSites(sites.filter(s => s.active)))
             .catch(() => { })
         return () => { if (pollRef.current) clearInterval(pollRef.current) }
-    }, [])
+    })
 
     // While the job runs, poll status; refresh the list once it finishes.
     useEffect(() => {

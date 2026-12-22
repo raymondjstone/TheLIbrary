@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { JOB_CATEGORIES } from '../jobCatalog.js'
+import { useMountEffect } from '../useMountEffect.js'
 
 const fmtBytes = (n) => {
     if (n == null) return '—'
@@ -29,11 +30,11 @@ export default function Sync() {
         } catch (e) { setError(String(e)) }
     }
 
-    useEffect(() => {
+    useMountEffect(() => {
         poll()
         timer.current = setInterval(poll, 1500)
         return () => clearInterval(timer.current)
-    }, [])
+    })
 
     const post = async (path) => {
         setError(null)

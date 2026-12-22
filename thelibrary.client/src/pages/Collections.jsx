@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 function BookList({ rows, onRemove }) {
     if (rows === null) return <p>Loading…</p>
@@ -36,10 +37,10 @@ export default function Collections() {
             setCollections(r.ok ? await r.json() : [])
         } catch (e) { setError(String(e.message || e)); setCollections([]) }
     }
-    useEffect(() => {
+    useMountEffect(() => {
         loadCollections()
         fetch('/api/collections/genres').then(r => r.ok ? r.json() : []).then(setGenres).catch(() => {})
-    }, [])
+    })
 
     const openCollection = async (c) => {
         setSelected(c); setBooks(null)

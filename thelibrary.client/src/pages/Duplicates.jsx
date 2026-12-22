@@ -71,6 +71,9 @@ export default function Duplicates() {
             .catch(e => setError(String(e)))
     }
 
+    // Deliberate: refetch when a server-side filter changes; load only clears the old
+    // error synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(load, [authorIdFromQuery, starredOnly])
 
     const sendToRemarkable = async (fileId, fmt, bookTitle) => {

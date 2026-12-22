@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import OpenLibraryWorkSearch from '../components/OpenLibraryWorkSearch.jsx'
+import { useMountEffect } from '../useMountEffect.js'
 
 let cachedUnmatched = null
 
@@ -63,16 +64,19 @@ function ResolvePanel({ row, authors, suggestedAuthors, onResolved, onCancel }) 
             setAuthorId(String(added.id))
             return added.id
         } catch (e) {
-            throw new Error(`Could not add the OpenLibrary author automatically: ${String(e.message || e)}`)
+            throw new Error(`Could not add the OpenLibrary author automatically: ${String(e.message || e)}`, { cause: e })
         }
     }
 
     // Reload book suggestions whenever the chosen author changes.
     useEffect(() => {
-        if (!authorId) { setBookCandidates(null); setSelectedBookId(''); return }
         let cancelled = false
+        // Deliberate: the old author's suggestions and pick must go before the new
+        // author's are fetched (or when the author is cleared).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setBookCandidates(null)
         setSelectedBookId('')
+        if (!authorId) return
         fetch(`/api/import/physical-books/unmatched/${row.id}/book-suggestions?authorId=${authorId}`)
             .then(r => r.ok ? r.json() : [])
             .then(list => {
@@ -433,7 +437,7 @@ export default function PhysicalUnmatched() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     // Eligible authors for the resolve picker — /api/authors already excludes
     // non-pen-name linked children, exactly the set new books may belong to.

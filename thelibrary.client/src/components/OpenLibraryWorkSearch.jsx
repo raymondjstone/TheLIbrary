@@ -79,6 +79,9 @@ export default function OpenLibraryWorkSearch({
 
     useEffect(() => {
         const next = initialQuery || ''
+        // Deliberate: a new initialQuery (the parent moved to another file) restarts the
+        // whole search box, and with autoSearch also fires the request.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setQuery(next)
         setError(null)
 

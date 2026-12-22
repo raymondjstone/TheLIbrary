@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 const fmt = (n) => (n ?? 0).toLocaleString()
 
@@ -38,7 +39,7 @@ export default function Health() {
             setH(hr); setJobs(jr)
         } catch (e) { setError(String(e.message || e)) }
     }
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     if (error) return <section><h2>Health</h2><p className="error">{error}</p></section>
     if (!h) return <section><h2>Health</h2><p>Loading…</p></section>

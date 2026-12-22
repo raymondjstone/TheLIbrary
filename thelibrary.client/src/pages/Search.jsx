@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -18,6 +19,17 @@ function highlight(text, query) {
 // Full-text search across indexed ebook text. Opt-in: when the feature is off
 // the page points at Settings. When on, it shows index progress plus a control
 // to run the background indexing job (a batch per run) or clear the index.
+// Parse a response defensively: a 500 returns an HTML error page, so blindly
+// calling r.json() throws the cryptic "Unexpected token '<'". Read text first,
+// try JSON, and surface a clean status-based error instead.
+const readJson = async (r) => {
+    const text = await r.text().catch(() => '')
+    let body = null
+    try { body = text ? JSON.parse(text) : null } catch { /* non-JSON (HTML error page) */ }
+    if (!r.ok) throw new Error(body?.error || `Request failed (${r.status} ${r.statusText || ''})`.trim())
+    return body
+}
+
 export default function Search() {
     const [status, setStatus] = useState(null)
     const [q, setQ] = useState('')
@@ -28,25 +40,14 @@ export default function Search() {
     const [error, setError] = useState(null)
     const pollRef = useRef(null)
 
-    // Parse a response defensively: a 500 returns an HTML error page, so blindly
-    // calling r.json() throws the cryptic "Unexpected token '<'". Read text first,
-    // try JSON, and surface a clean status-based error instead.
-    const readJson = async (r) => {
-        const text = await r.text().catch(() => '')
-        let body = null
-        try { body = text ? JSON.parse(text) : null } catch { /* non-JSON (HTML error page) */ }
-        if (!r.ok) throw new Error(body?.error || `Request failed (${r.status} ${r.statusText || ''})`.trim())
-        return body
-    }
-
-    const loadStatus = async () => {
+    const loadStatus = useCallback(async () => {
         try {
             const r = await fetch('/api/search/status')
             const body = await readJson(r)
             if (body) setStatus(body)
         } catch (e) { setError(String(e.message || e)) }
-    }
-    useEffect(() => { loadStatus() }, [])
+    }, [])
+    useMountEffect(() => { loadStatus() })
 
     // While indexing is running, poll status so the counts and progress update.
     useEffect(() => {
@@ -56,7 +57,7 @@ export default function Search() {
             clearInterval(pollRef.current); pollRef.current = null
         }
         return () => { if (pollRef.current && !status?.running) { clearInterval(pollRef.current); pollRef.current = null } }
-    }, [status?.running])
+    }, [status?.running, loadStatus])
 
     const run = async (e, sourceOverride) => {
         e?.preventDefault()

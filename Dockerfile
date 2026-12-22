@@ -8,7 +8,7 @@ RUN npm run build
 RUN ls -la /app/client/dist/ && test -f /app/client/dist/index.html
 
 # Stage 2: Build .NET backend
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS backend
 WORKDIR /src
 COPY TheLIbrary.Server/TheLIbrary.Server.csproj TheLIbrary.Server/
 RUN dotnet restore TheLIbrary.Server/TheLIbrary.Server.csproj /p:SkipSpa=true
@@ -23,7 +23,7 @@ COPY --from=frontend /app/client/dist TheLIbrary.Server/wwwroot
 RUN dotnet publish TheLIbrary.Server/TheLIbrary.Server.csproj -c Release -o /app/publish --no-restore /p:SkipSpa=true
 
 # Stage 3: Runtime
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # IANA timezone database — needed so TimeZoneInfo.FindSystemTimeZoneById can resolve

@@ -1,17 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 let cachedSeries = null
 
+// Text for an autocomplete box: free to edit, but snaps back to the selected item's
+// name whenever the selection (or that name) changes. Adjusted during render.
+function usePickerText(value, name) {
+    const [text, setText] = useState(name)
+    const [synced, setSynced] = useState({ value, name })
+    if (synced.value !== value || synced.name !== name) {
+        setSynced({ value, name })
+        setText(name)
+    }
+    return [text, setText]
+}
+
 // Inline autocomplete for picking a single author.
 function AuthorPicker({ authors, value, onChange, placeholder, disabled }) {
-    const current = authors?.find(a => a.id === value)
-    const [text, setText] = useState(current?.name ?? '')
+    const [text, setText] = usePickerText(value, authors?.find(a => a.id === value)?.name ?? '')
     const [open, setOpen] = useState(false)
-
-    useEffect(() => {
-        setText(authors?.find(a => a.id === value)?.name ?? '')
-    }, [value, authors])
 
     const matches = authors
         ? authors.filter(a => a.name.toLowerCase().includes(text.toLowerCase())).slice(0, 30)
@@ -56,13 +64,8 @@ function AuthorPicker({ authors, value, onChange, placeholder, disabled }) {
 
 // Autocomplete for picking a parent series (same pattern, filters by name).
 function SeriesPicker({ allSeries, value, onChange, excludeId, disabled }) {
-    const current = allSeries?.find(s => s.id === value)
-    const [text, setText] = useState(current?.name ?? '')
+    const [text, setText] = usePickerText(value, allSeries?.find(s => s.id === value)?.name ?? '')
     const [open, setOpen] = useState(false)
-
-    useEffect(() => {
-        setText(allSeries?.find(s => s.id === value)?.name ?? '')
-    }, [value, allSeries])
 
     const matches = allSeries
         ? allSeries
@@ -527,7 +530,7 @@ export default function Series() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     // Build tree structures
     const { childrenByParent, seriesById } = useMemo(() => {

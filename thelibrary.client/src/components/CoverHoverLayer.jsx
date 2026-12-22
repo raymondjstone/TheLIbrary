@@ -42,7 +42,7 @@ export default function CoverHoverLayer() {
     }, [])
 
     useEffect(() => {
-        if (!enabled) { setHover(null); return }
+        if (!enabled) return
         const onOver = (e) => {
             const el = e.target
             if (!isCover(el)) return
@@ -60,6 +60,7 @@ export default function CoverHoverLayer() {
             document.removeEventListener('mouseover', onOver)
             document.removeEventListener('mouseout', onOut)
             window.removeEventListener('scroll', clear, true)
+            clear()   // switched off mid-hover: don't leave a preview to reappear later
         }
     }, [enabled])
 

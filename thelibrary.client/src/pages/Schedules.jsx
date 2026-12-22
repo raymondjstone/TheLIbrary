@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { JOB_CATEGORIES, JOB_CATEGORY, JOB_LABELS } from '../jobCatalog.js'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Reasonable-detail explanation of what each job actually does, shown in a
 // collapsible panel per row. Keyed by job id.
@@ -19,7 +20,7 @@ const descriptions = {
     'cache-openlibrary-metadata': 'Downloads and caches OpenLibrary cover images and subjects for owned books, in batches, so the UI renders covers and genres without live API calls.',
     'flatten-unknown': 'Flattens any author/title subfolders that have crept into the __unknown quarantine back into loose files (the quarantine is flat by design). Off by default.',
     'dedupe-unknown': 'Deletes byte-identical duplicate files inside the __unknown quarantine, keeping one copy per content hash. Destructive, so it ships disabled.',
-    'dedupe-author-files': 'Deletes byte-identical duplicate files within each author folder (keeping one), for authors that still have unmatched files. Same content-hash check as the quarantine dedupe.',
+    'dedupe-author-files': 'Deletes byte-identical duplicate files within each author folder (keeping one), for authors that still have unmatched files. Same content-hash check as the quarantine dedupe. Never touches the archive folder.',
     'promote-manual-books': 'Searches OpenLibrary for each manually-catalogued book and, once OL lists it, promotes/merges your manual entry onto the real work — preserving its series, files and ownership.',
     'adopt-unknown-authors': 'Takes _OLkey author folders (e.g. "Francois Mauriac _OL15295370A"), creates the author from that OpenLibrary key, and files the books. For folders in __unknown it returns them to the incoming pipeline; for ones sitting directly in a library root it claims the files IN PLACE (setting the author folder so the link survives sync) — so they stop showing as unclaimed.',
     'archive-foreign': 'Moves the files of titles you have flagged as foreign into the archive folder so they drop out of the main lists.',
@@ -138,7 +139,7 @@ export default function Schedules() {
         } catch (e) { setError(String(e)); setRows([]) }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const save = async (jobId) => {
         setError(null)

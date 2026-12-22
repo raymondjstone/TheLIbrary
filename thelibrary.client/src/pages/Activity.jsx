@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Read-only audit trail of consequential file actions (archive / delete /
 // auto-archive) — what moved, when, and why.
@@ -17,7 +18,7 @@ export default function Activity() {
             setError(String(e.message || e))
         }
     }
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     return (
         <section>

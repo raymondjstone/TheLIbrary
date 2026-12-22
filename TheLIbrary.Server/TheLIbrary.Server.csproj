@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <SpaRoot>..\thelibrary.client</SpaRoot>
@@ -10,7 +10,7 @@
     <UserSecretsId>10cf18f2-6b3b-44ea-8b32-8bb09b87498a</UserSecretsId>
     <ContainerRepository>thelibrary</ContainerRepository>
     <ContainerPort>5043</ContainerPort>
-    <ContainerBaseImage>galcomp.azurecr.io/aspnet-calibre:10.0</ContainerBaseImage>
+    <ContainerBaseImage>galcomp.azurecr.io/aspnet-calibre:11.0</ContainerBaseImage>
     <ClientDir>$(MSBuildProjectDirectory)\..\thelibrary.client</ClientDir>
   </PropertyGroup>
 
@@ -19,23 +19,21 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.*" />
-    <!-- Microsoft.AspNetCore.OpenApi 10.0.9 pulls in Microsoft.OpenApi 2.0.0, which
-         has a known high-severity vuln (GHSA-v5pm-xwqc-g5wc, circular schema refs
-         can hang the parser); fixed in 2.7.5. Pinned directly so NuGet's nearest-wins
-         resolution picks this over the transitive 2.0.0. -->
-    <PackageReference Include="Microsoft.OpenApi" Version="2.13.0" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.*" />
     <PackageReference Include="Microsoft.AspNetCore.SpaProxy" Condition="'$(SkipSpa)' != 'true'">
-      <Version>10.*-*</Version>
+      <Version>11.0.*</Version>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.*">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.*">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.*" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.*" />
     <PackageReference Include="Hangfire.AspNetCore" Version="1.8.*" />
     <PackageReference Include="Hangfire.SqlServer" Version="1.8.*" />
+    <!-- Hangfire asks for Newtonsoft.Json 11.0.1, which has a known high-severity vuln
+         (GHSA-5crp-9r3c-p9vr, ReDoS). Pinned directly so the patched 13.x wins. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
     <PackageReference Include="SharpCompress" Version="0.50.12" />

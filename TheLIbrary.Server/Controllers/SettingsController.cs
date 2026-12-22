@@ -350,8 +350,10 @@ public class SettingsController : ControllerBase
 
     // Pushover credentials are stored in AppSettings. Both keys must be set
     // for notifications to fire; either being blank disables the feature.
-    public sealed record PushoverDto(string AppToken, string UserKey, bool Configured);
-    public sealed record UpdatePushover(string? AppToken, string? UserKey);
+    // Write-only, like the download/LLM keys: GET reports whether each is set, never
+    // the value; PUT keeps the stored value when a field is blank, and Clear removes both.
+    public sealed record PushoverDto(bool AppTokenSet, bool UserKeySet, bool Configured);
+    public sealed record UpdatePushover(string? AppToken, string? UserKey, bool Clear = false);
     public sealed record PushoverTestResult(bool Sent, string? Error);
 
     [HttpGet("pushover")]
@@ -364,29 +366,25 @@ public class SettingsController : ControllerBase
             .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         rows.TryGetValue(AppSettingKeys.PushoverAppToken, out var token);
         rows.TryGetValue(AppSettingKeys.PushoverUserKey, out var user);
-        return new PushoverDto(
-            token ?? "",
-            user ?? "",
-            !string.IsNullOrWhiteSpace(token) && !string.IsNullOrWhiteSpace(user));
+        var tokenSet = !string.IsNullOrWhiteSpace(token);
+        var userSet = !string.IsNullOrWhiteSpace(user);
+        return new PushoverDto(tokenSet, userSet, tokenSet && userSet);
     }
 
     [HttpPut("pushover")]
     public async Task<ActionResult<PushoverDto>> SetPushover(
         [FromBody] UpdatePushover body, CancellationToken ct)
     {
-        var token = body.AppToken?.Trim() ?? "";
-        var user = body.UserKey?.Trim() ?? "";
-        await UpsertSettingAsync(AppSettingKeys.PushoverAppToken, token, ct);
-        await UpsertSettingAsync(AppSettingKeys.PushoverUserKey, user, ct);
+        await UpsertSecretAsync(AppSettingKeys.PushoverAppToken, body.AppToken, body.Clear, ct);
+        await UpsertSecretAsync(AppSettingKeys.PushoverUserKey, body.UserKey, body.Clear, ct);
         await _db.SaveChangesAsync(ct);
-        return new PushoverDto(
-            token, user,
-            !string.IsNullOrWhiteSpace(token) && !string.IsNullOrWhiteSpace(user));
+        return await GetPushover(ct);
     }
 
     // Fire a test push so the user can verify credentials before relying on
     // them for nightly book alerts. The body is allowed to override the
-    // stored values so a typo can be tested without saving first.
+    // stored values so a typo can be tested without saving first; a field left blank
+    // falls back to the stored value, which the client never sees.
     [HttpPost("pushover/test")]
     public async Task<PushoverTestResult> TestPushover(
         [FromBody] UpdatePushover? body,
@@ -397,7 +395,10 @@ public class SettingsController : ControllerBase
         if (body is not null
             && (!string.IsNullOrWhiteSpace(body.AppToken) || !string.IsNullOrWhiteSpace(body.UserKey)))
         {
-            overrideCreds = (body.AppToken?.Trim(), body.UserKey?.Trim());
+            var stored = await client.GetCredentialsAsync(ct);
+            overrideCreds = (
+                string.IsNullOrWhiteSpace(body.AppToken) ? stored.Token : body.AppToken.Trim(),
+                string.IsNullOrWhiteSpace(body.UserKey) ? stored.User : body.UserKey.Trim());
         }
         var result = await client.SendAsync(
             overrideCreds,
@@ -411,14 +412,17 @@ public class SettingsController : ControllerBase
     // Optional ISBN-resolution fallback credentials, tried in this order after
     // OpenLibrary for ISBNs it can't resolve (self-published / KDP / indie): ISBNdb
     // (paid, checked first when configured), Google Books (free, 1,000/day), Hardcover
-    // (free). Each blank ⇒ that source is off.
+    // (free). Each unset ⇒ that source is off. Keys are write-only: GET reports only
+    // whether each is set; PUT keeps the stored key when the field is blank, and the
+    // matching Clear flag removes it.
     public sealed record IsbnFallbacksDto(
-        string GoogleBooksKey, string HardcoverToken, string IsbndbKey, bool LocEnabled,
+        bool LocEnabled,
         bool GoogleConfigured, bool HardcoverConfigured, bool IsbndbConfigured,
         int MaxFailedAttempts);
     public sealed record UpdateIsbnFallbacks(
         string? GoogleBooksKey, string? HardcoverToken, string? IsbndbKey, bool? LocEnabled,
-        int? MaxFailedAttempts);
+        int? MaxFailedAttempts,
+        bool ClearGoogleBooks = false, bool ClearHardcover = false, bool ClearIsbndb = false);
 
     [HttpGet("isbn-fallbacks")]
     public async Task<IsbnFallbacksDto> GetIsbnFallbacks(CancellationToken ct)
@@ -437,7 +441,7 @@ public class SettingsController : ControllerBase
         var maxFailed = ReadInt(rows, AppSettingKeys.IsbnResolveMaxFailedAttempts,
             Services.OpenLibrary.IsbnResolutionService.DefaultMaxFailedAttempts);
         return new IsbnFallbacksDto(
-            google ?? "", hardcover ?? "", isbndb ?? "", !string.IsNullOrWhiteSpace(loc),
+            !string.IsNullOrWhiteSpace(loc),
             !string.IsNullOrWhiteSpace(google), !string.IsNullOrWhiteSpace(hardcover), !string.IsNullOrWhiteSpace(isbndb),
             maxFailed);
     }
@@ -449,21 +453,15 @@ public class SettingsController : ControllerBase
         if (body.MaxFailedAttempts is <= 0)
             return BadRequest(new { error = "Give-up attempts must be greater than zero." });
 
-        var google = body.GoogleBooksKey?.Trim() ?? "";
-        var hardcover = body.HardcoverToken?.Trim() ?? "";
-        var isbndb = body.IsbndbKey?.Trim() ?? "";
         var loc = body.LocEnabled == true ? "true" : "";
         var maxFailed = body.MaxFailedAttempts ?? Services.OpenLibrary.IsbnResolutionService.DefaultMaxFailedAttempts;
-        await UpsertSettingAsync(AppSettingKeys.GoogleBooksApiKey, google, ct);
-        await UpsertSettingAsync(AppSettingKeys.HardcoverApiToken, hardcover, ct);
-        await UpsertSettingAsync(AppSettingKeys.IsbndbApiKey, isbndb, ct);
+        await UpsertSecretAsync(AppSettingKeys.GoogleBooksApiKey, body.GoogleBooksKey, body.ClearGoogleBooks, ct);
+        await UpsertSecretAsync(AppSettingKeys.HardcoverApiToken, body.HardcoverToken, body.ClearHardcover, ct);
+        await UpsertSecretAsync(AppSettingKeys.IsbndbApiKey, body.IsbndbKey, body.ClearIsbndb, ct);
         await UpsertSettingAsync(AppSettingKeys.LocEnabled, loc, ct);
         await UpsertSettingAsync(AppSettingKeys.IsbnResolveMaxFailedAttempts, maxFailed.ToString(), ct);
         await _db.SaveChangesAsync(ct);
-        return new IsbnFallbacksDto(
-            google, hardcover, isbndb, loc.Length > 0,
-            !string.IsNullOrWhiteSpace(google), !string.IsNullOrWhiteSpace(hardcover), !string.IsNullOrWhiteSpace(isbndb),
-            maxFailed);
+        return await GetIsbnFallbacks(ct);
     }
 
     public sealed record OpenLibraryIdentityDto(
@@ -1093,6 +1091,14 @@ public class SettingsController : ControllerBase
                 .Where(f => f.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+
+    // Credentials are never sent to the client, so a blank field means "unchanged";
+    // removing one takes an explicit clear. A new value wins over clear.
+    private async Task UpsertSecretAsync(string key, string? value, bool clear, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) await UpsertSettingAsync(key, value.Trim(), ct);
+        else if (clear) await UpsertSettingAsync(key, "", ct);
+    }
 
     private async Task UpsertSettingAsync(string key, string value, CancellationToken ct)
     {

@@ -18,7 +18,7 @@ and wishlist.
 
 ## Stack
 
-- **Server** — ASP.NET Core 10 + EF Core 10 (SQL Server) + automatic migrations;
+- **Server** — ASP.NET Core 11 + EF Core 11 (SQL Server) + automatic migrations;
   API/OPDS/RSS responses are Brotli/gzip-compressed (fastest level) — a
   60k-work author page drops from ~37 MB to ~3.4 MB on the wire
 - **Client** — React 19 + Vite + react-router
@@ -275,10 +275,14 @@ To bulk-import reading history, use **Goodreads import** on the Settings page
 ## Pushover new-book alerts
 
 Optional. Configure a Pushover application token + user key on the **Settings**
-page (both are required; either being blank disables the feature) and then flip
+page (both are required; either being unset disables the feature) and then flip
 the **"Pushover alert when a new book is detected"** checkbox on each author's
 detail page to opt them in. The "Send test" button on Settings posts a one-off
 notification so you can verify credentials before relying on them at 3 AM.
+
+The credentials are write-only: the API and the Settings page report whether each
+is set, never the value. Leaving a field blank on save keeps the stored value; the
+**Clear** button removes both.
 
 Alerts are fired by `AuthorRefresher` whenever a new `Book` row is inserted
 during an OpenLibrary refresh. Two guardrails keep the channel quiet:
@@ -1059,7 +1063,9 @@ On by default, daily at 04:00. For every author that has unmatched files, it
 deletes byte-identical duplicate copies **within that author's own folder**,
 keeping one. Scope is strictly per author folder — each folder is scanned in
 isolation, so two different authors who happen to hold the same file are
-**never** compared and nothing crosses an author boundary.
+**never** compared and nothing crosses an author boundary. The **archive folder is
+left alone** too: archived files are inert until restored, so identical copies
+inside it are never scanned or deleted.
 
 The duplicate determination is the *same shared scanner* as the `dedupe-unknown`
 job (size-group → SHA-256 → one keeper; zero-byte files deleted as junk), so
@@ -2076,7 +2082,7 @@ on every startup.
 | `cache-openlibrary-metadata` | `30 10 * * *` | Backfill missing subjects and cache large OpenLibrary covers for existing books |
 | `flatten-unknown` | `0 9 * * *` (disabled by default) | Flatten the quarantine fully: move every file under each quarantine folder up to the `__unknown` root and remove the emptied folder tree, so the quarantine is loose files only. See [the quarantine is flat](#the-__unknown-quarantine-is-flat) |
 | `dedupe-unknown` | `30 9 * * *` (disabled by default) | Delete byte-identical duplicate files inside the quarantine (size-grouped, then SHA-256-verified), keeping the shortest-path copy of each. See [Dedupe-unknown job](#dedupe-unknown-job) |
-| `dedupe-author-files` | `0 4 * * *` | For every author with unmatched files, delete byte-identical duplicate copies **within that author's own folder** (one keeper), never comparing across different author folders. Same duplicate determination as `dedupe-unknown`; prefers keeping a matched book's copy. See [Dedupe-author-files job](#dedupe-author-files-job) |
+| `dedupe-author-files` | `0 4 * * *` | For every author with unmatched files, delete byte-identical duplicate copies **within that author's own folder** (one keeper), never comparing across different author folders and never touching the archive folder. Same duplicate determination as `dedupe-unknown`; prefers keeping a matched book's copy. See [Dedupe-author-files job](#dedupe-author-files-job) |
 | `promote-manual-books` | `30 7 * * *` | Two parts. **Books:** search OpenLibrary for each manually-catalogued book and link it to the real work once OL lists it — in place, or merged into the author's existing row for that work. **Authors:** search OpenLibrary for each hand-added author (synthetic `XX…A` key) and, on an exact normalized-name match, swap in the real OL key and mark them due so the next refresh fully populates them. See [Promote-manual-books job](#promote-manual-books-job) |
 | `adopt-unknown-authors` | `0 8 * * *` | Takes `_OLkey` author folders (e.g. `Some Author _OL123A`), creates the author from that OpenLibrary key and files the books. Folders in `__unknown` go back through the incoming pipeline; folders directly in a library root are claimed in place, so they stop showing as unclaimed |
 | `archive-foreign` | `0 23 * * *` | Moves the files of titles flagged as foreign into the archive folder so they drop out of the main lists |
@@ -2384,7 +2390,7 @@ A minimal app Dockerfile (publish first, then copy):
 ```bash
 dotnet publish TheLIbrary.Server -c Release -o ./publish
 docker build -t thelibrary:latest -f - . <<EOF
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY publish/. .
 ENV ConnectionStrings__Library="Server=thelibrary-sql;Database=TheLibrary;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=True;Max Pool Size=100;"
@@ -2419,7 +2425,7 @@ deployment without re-syncing.
 
 The reMarkable upload path is EPUB- or PDF-only — anything else (MOBI, AZW3,
 FB2, DOCX, CBZ, TXT, …) is converted in-process by shelling out to Calibre's
-`ebook-convert` CLI. The bare `mcr.microsoft.com/dotnet/aspnet:10.0` runtime
+`ebook-convert` CLI. The bare `mcr.microsoft.com/dotnet/aspnet:11.0` runtime
 image **does not include Calibre**, so a publish that uses the default base
 image will fail every Convert & send with:
 
@@ -2455,7 +2461,7 @@ purpose. Two ways to build and push it:
    mkdir "%TEMP%\aspnet-calibre-build"
    copy Dockerfile.aspnet-calibre "%TEMP%\aspnet-calibre-build\Dockerfile"
    cd /D "%TEMP%\aspnet-calibre-build"
-   az acr build --registry <YourRegistryName> --image aspnet-calibre:10.0 --file Dockerfile .
+   az acr build --registry <YourRegistryName> --image aspnet-calibre:11.0 --file Dockerfile .
    cd /D <repo-root>
    ```
 
@@ -2467,9 +2473,9 @@ purpose. Two ways to build and push it:
 2. **Local Docker daemon present.** From the repo root:
 
    ```bash
-   docker build -f Dockerfile.aspnet-calibre -t <YourRegistry>.azurecr.io/aspnet-calibre:10.0 .
+   docker build -f Dockerfile.aspnet-calibre -t <YourRegistry>.azurecr.io/aspnet-calibre:11.0 .
    az acr login --name <YourRegistryName>
-   docker push <YourRegistry>.azurecr.io/aspnet-calibre:10.0
+   docker push <YourRegistry>.azurecr.io/aspnet-calibre:11.0
    ```
 
 Either way, the resulting image is your runtime base. Add this line inside
@@ -2477,7 +2483,7 @@ Either way, the resulting image is your runtime base. Add this line inside
 `<ContainerPort>`):
 
 ```xml
-<ContainerBaseImage>YOUR-REGISTRY.azurecr.io/aspnet-calibre:10.0</ContainerBaseImage>
+<ContainerBaseImage>YOUR-REGISTRY.azurecr.io/aspnet-calibre:11.0</ContainerBaseImage>
 ```
 
 …then publish from VS as normal. The SDK container build layers your app
@@ -2630,9 +2636,11 @@ as local time and show them an hour out during BST.
 | PUT    | `/api/settings/duplicate-format-preference` | Update the duplicate-file format priority list |
 | GET    | `/api/settings/unknown-folder` | Read the optional custom quarantine path (empty = per-location `<root>/__unknown`) |
 | PUT    | `/api/settings/unknown-folder` | Set or clear the custom quarantine path; migrates contents from the old path and rewrites `LocalBookFile.FullPath` in the same request |
-| GET    | `/api/settings/pushover` | Read the Pushover app token and user key (both required for alerts to fire) |
-| PUT    | `/api/settings/pushover` | Update the Pushover credentials |
-| POST   | `/api/settings/pushover/test` | Send a test push using the stored credentials, or override-creds passed in the body |
+| GET    | `/api/settings/pushover` | Whether the Pushover app token and user key are set (both required for alerts to fire); never the values |
+| PUT    | `/api/settings/pushover` | Update the Pushover credentials; a blank field keeps the stored value, `clear: true` removes both |
+| GET    | `/api/settings/isbn-fallbacks` | Which ISBN fallback sources are configured, plus the give-up limit; never the keys |
+| PUT    | `/api/settings/isbn-fallbacks` | Update the ISBN fallback settings; a blank key keeps the stored one, `clearGoogleBooks` / `clearHardcover` / `clearIsbndb` remove one |
+| POST   | `/api/settings/pushover/test` | Send a test push using the stored credentials; any passed in the body override the stored ones |
 | GET    | `/api/ignored-folders` | Folder names excluded from every scan |
 | POST   | `/api/ignored-folders` | Add an ignored folder |
 | DELETE | `/api/ignored-folders/{id}` | Remove an ignored folder |

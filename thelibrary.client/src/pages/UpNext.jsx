@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 // Reading queue: the next owned-but-unread volume for every series you've started.
 let cachedUpNext = null
@@ -24,7 +25,7 @@ export default function UpNext() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
     useEffect(() => {
         fetch('/api/remarkable/status').then(r => r.ok ? r.json() : null)
             .then(s => setRmConnected(!!s?.connected)).catch(() => {})

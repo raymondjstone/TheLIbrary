@@ -13,8 +13,8 @@ export default function AddAuthorDialog({ initialQuery = '', onAdded, onClose })
 
     useEffect(() => {
         clearTimeout(debounce.current)
-        if (!query.trim()) { setResults(null); return }
-        const mine = ++seq.current
+        const mine = ++seq.current   // before the blank check, so clearing the box also drops an in-flight search
+        if (!query.trim()) return
         debounce.current = setTimeout(async () => {
             setError(null)
             try {
@@ -79,7 +79,7 @@ export default function AddAuthorDialog({ initialQuery = '', onAdded, onClose })
                     autoFocus
                     placeholder="Search by name…"
                     value={query}
-                    onChange={e => setQuery(e.target.value)} />
+                    onChange={e => { setQuery(e.target.value); if (!e.target.value.trim()) setResults(null) }} />
                 {error ? <p className="error">{error}</p> : null}
                 {results === null ? <p className="subtle">Start typing to search.</p>
                     : results.length === 0 ? <p className="subtle">No OpenLibrary matches.</p>

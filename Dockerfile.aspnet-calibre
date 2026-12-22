@@ -8,9 +8,9 @@
 #
 # Build & push (run from the repo root):
 #
-#   docker build -f Dockerfile.aspnet-calibre -t galcomp.azurecr.io/aspnet-calibre:10.0 .
+#   docker build -f Dockerfile.aspnet-calibre -t galcomp.azurecr.io/aspnet-calibre:11.0 .
 #   az acr login --name galcomp
-#   docker push galcomp.azurecr.io/aspnet-calibre:10.0
+#   docker push galcomp.azurecr.io/aspnet-calibre:11.0
 #
 # Then rebuild from VS — the SDK container publish will use this image
 # as the runtime base and `ebook-convert` will be on PATH so the
@@ -20,7 +20,7 @@
 # patches you want to pick up (every few months is fine for a personal
 # deployment).
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 
 # Calibre pulls in Qt + a handful of X11/EGL libs even though we only
 # use the headless `ebook-convert` binary. --no-install-recommends keeps

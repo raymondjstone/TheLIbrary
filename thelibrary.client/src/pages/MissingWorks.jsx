@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useMountEffect } from '../useMountEffect.js'
 
 function FileCandidatesPanel({ bookId, onLink }) {
     const [candidates, setCandidates] = useState(null)
@@ -160,7 +161,7 @@ export default function MissingWorks() {
         }
     }
 
-    useEffect(() => { load() }, [])
+    useMountEffect(() => { load() })
 
     const toggleWanted = async (book) => {
         const next = !book.wanted

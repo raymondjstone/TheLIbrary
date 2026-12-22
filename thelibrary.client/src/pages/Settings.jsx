@@ -25,7 +25,7 @@ export default function Settings() {
     const [unknownFolderEdit, setUnknownFolderEdit] = useState('')
     const [unknownFolderSaving, setUnknownFolderSaving] = useState(false)
     const [unknownFolderMigration, setUnknownFolderMigration] = useState(null)
-    const [pushover, setPushover] = useState({ appToken: '', userKey: '', configured: false })
+    const [pushover, setPushover] = useState({ appTokenSet: false, userKeySet: false, configured: false })
     const [pushoverEdit, setPushoverEdit] = useState({ appToken: '', userKey: '' })
     const [pushoverSaving, setPushoverSaving] = useState(false)
     const [isbnFb, setIsbnFb] = useState({ googleConfigured: false, hardcoverConfigured: false, isbndbConfigured: false })
@@ -123,7 +123,6 @@ export default function Settings() {
             if (!r.ok) throw new Error(r.statusText)
             const body = await r.json()
             setPushover(body)
-            setPushoverEdit({ appToken: body.appToken ?? '', userKey: body.userKey ?? '' })
         } catch (e) { setError(prev => prev ?? String(e)) }
 
         try {
@@ -132,9 +131,7 @@ export default function Settings() {
             const body = await r.json()
             setIsbnFb(body)
             setIsbnFbEdit({
-                googleBooksKey: body.googleBooksKey ?? '',
-                hardcoverToken: body.hardcoverToken ?? '',
-                isbndbKey: body.isbndbKey ?? '',
+                googleBooksKey: '', hardcoverToken: '', isbndbKey: '',   // write-only: never sent back
                 locEnabled: !!body.locEnabled,
                 maxFailedAttempts: body.maxFailedAttempts ?? 5,
             })
@@ -618,7 +615,8 @@ export default function Settings() {
         setIncoming(await r.json())
     }
 
-    const savePushover = async () => {
+    const savePushover = async (clear = false) => {
+        if (clear && !window.confirm('Remove the stored Pushover app token and user key? New-book alerts stop until you enter them again.')) return
         setError(null)
         setPushoverSaving(true)
         setPushoverTestResult(null)
@@ -626,12 +624,12 @@ export default function Settings() {
             const r = await fetch('/api/settings/pushover', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(pushoverEdit),
+                body: JSON.stringify(clear ? { clear: true } : pushoverEdit),
             })
             const body = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(body.error || r.statusText)
             setPushover(body)
-            setPushoverEdit({ appToken: body.appToken ?? '', userKey: body.userKey ?? '' })
+            setPushoverEdit({ appToken: '', userKey: '' })   // write-only: clear after save
         } catch (e) {
             setError(String(e.message ?? e))
         } finally {
@@ -639,22 +637,22 @@ export default function Settings() {
         }
     }
 
-    const saveIsbnFallbacks = async () => {
+    // clearFlag names one stored key to remove (clearGoogleBooks / clearHardcover / clearIsbndb).
+    const saveIsbnFallbacks = async (clearFlag = null) => {
+        if (clearFlag && !window.confirm('Remove this stored key? That source is off until you enter a key again.')) return
         setError(null)
         setIsbnFbSaving(true)
         try {
             const r = await fetch('/api/settings/isbn-fallbacks', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...isbnFbEdit, maxFailedAttempts: Math.max(1, Number(isbnFbEdit.maxFailedAttempts) || 5) }),
+                body: JSON.stringify({ ...isbnFbEdit, ...(clearFlag ? { [clearFlag]: true } : {}), maxFailedAttempts: Math.max(1, Number(isbnFbEdit.maxFailedAttempts) || 5) }),
             })
             const body = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(body.error || r.statusText)
             setIsbnFb(body)
             setIsbnFbEdit({
-                googleBooksKey: body.googleBooksKey ?? '',
-                hardcoverToken: body.hardcoverToken ?? '',
-                isbndbKey: body.isbndbKey ?? '',
+                googleBooksKey: '', hardcoverToken: '', isbndbKey: '',   // write-only: never sent back
                 locEnabled: !!body.locEnabled,
                 maxFailedAttempts: body.maxFailedAttempts ?? 5,
             })
@@ -1185,21 +1183,28 @@ export default function Settings() {
             </p>
             <div className="toolbar" style={{ flexWrap: 'wrap' }}>
                 <input
+                    type="password" autoComplete="new-password"
                     style={{ minWidth: 320 }}
                     value={pushoverEdit.appToken}
                     onChange={e => setPushoverEdit(p => ({ ...p, appToken: e.target.value }))}
-                    placeholder="App token" />
+                    placeholder={pushover.appTokenSet ? 'App token: •••••••• (set — leave blank to keep)' : 'App token'} />
                 <input
+                    type="password" autoComplete="new-password"
                     style={{ minWidth: 240 }}
                     value={pushoverEdit.userKey}
                     onChange={e => setPushoverEdit(p => ({ ...p, userKey: e.target.value }))}
-                    placeholder="User key" />
-                <button onClick={savePushover} disabled={pushoverSaving}>
+                    placeholder={pushover.userKeySet ? 'User key: •••••••• (set — leave blank to keep)' : 'User key'} />
+                <button onClick={() => savePushover()} disabled={pushoverSaving}>
                     {pushoverSaving ? 'Saving…' : 'Save'}
                 </button>
-                <button onClick={testPushover} disabled={pushoverTesting || (!pushoverEdit.appToken.trim() || !pushoverEdit.userKey.trim())}>
+                <button onClick={testPushover} disabled={pushoverTesting
+                    || !(pushover.appTokenSet || pushoverEdit.appToken.trim())
+                    || !(pushover.userKeySet || pushoverEdit.userKey.trim())}>
                     {pushoverTesting ? 'Sending…' : 'Send test'}
                 </button>
+                {(pushover.appTokenSet || pushover.userKeySet) && (
+                    <button className="btn-ghost" onClick={() => savePushover(true)} disabled={pushoverSaving}>Clear</button>
+                )}
                 <span className="subtle">
                     {pushover.configured ? 'configured · alerts enabled' : 'not configured'}
                 </span>
@@ -1220,16 +1225,20 @@ export default function Settings() {
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr max-content', gap: '0.4rem 0.6rem', alignItems: 'center', maxWidth: 760 }}>
                 <label>Google Books key</label>
-                <input value={isbnFbEdit.googleBooksKey}
+                <input type="password" autoComplete="new-password" value={isbnFbEdit.googleBooksKey}
                     onChange={e => setIsbnFbEdit(p => ({ ...p, googleBooksKey: e.target.value }))}
-                    placeholder="Google Books API key — free, 1,000 lookups/day" />
-                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.googleConfigured ? '● on' : '○ off'}</span>
+                    placeholder={isbnFb.googleConfigured ? '•••••••• (set — leave blank to keep)' : 'Google Books API key — free, 1,000 lookups/day'} />
+                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.googleConfigured
+                    ? <>● on <button className="btn-ghost" onClick={() => saveIsbnFallbacks('clearGoogleBooks')} disabled={isbnFbSaving}>Clear</button></>
+                    : '○ off'}</span>
 
                 <label>Hardcover token</label>
-                <input value={isbnFbEdit.hardcoverToken}
+                <input type="password" autoComplete="new-password" value={isbnFbEdit.hardcoverToken}
                     onChange={e => setIsbnFbEdit(p => ({ ...p, hardcoverToken: e.target.value }))}
-                    placeholder="Hardcover API token — free (hardcover.app)" />
-                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.hardcoverConfigured ? '● on' : '○ off'}</span>
+                    placeholder={isbnFb.hardcoverConfigured ? '•••••••• (set — leave blank to keep)' : 'Hardcover API token — free (hardcover.app)'} />
+                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.hardcoverConfigured
+                    ? <>● on <button className="btn-ghost" onClick={() => saveIsbnFallbacks('clearHardcover')} disabled={isbnFbSaving}>Clear</button></>
+                    : '○ off'}</span>
 
                 <label>Library of Congress</label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
@@ -1240,10 +1249,12 @@ export default function Settings() {
                 <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFbEdit.locEnabled ? '● on' : '○ off'}</span>
 
                 <label>ISBNdb key</label>
-                <input value={isbnFbEdit.isbndbKey}
+                <input type="password" autoComplete="new-password" value={isbnFbEdit.isbndbKey}
                     onChange={e => setIsbnFbEdit(p => ({ ...p, isbndbKey: e.target.value }))}
-                    placeholder="ISBNdb API key — paid, most comprehensive (isbndb.com)" />
-                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.isbndbConfigured ? '● on' : '○ off'}</span>
+                    placeholder={isbnFb.isbndbConfigured ? '•••••••• (set — leave blank to keep)' : 'ISBNdb API key — paid, most comprehensive (isbndb.com)'} />
+                <span className="subtle" style={{ fontSize: '0.85em' }}>{isbnFb.isbndbConfigured
+                    ? <>● on <button className="btn-ghost" onClick={() => saveIsbnFallbacks('clearIsbndb')} disabled={isbnFbSaving}>Clear</button></>
+                    : '○ off'}</span>
 
                 <label>Give up after</label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -1258,7 +1269,7 @@ export default function Settings() {
                 <span></span>
             </div>
             <div className="toolbar" style={{ flexWrap: 'wrap', marginTop: '0.5rem' }}>
-                <button onClick={saveIsbnFallbacks} disabled={isbnFbSaving}>
+                <button onClick={() => saveIsbnFallbacks()} disabled={isbnFbSaving}>
                     {isbnFbSaving ? 'Saving…' : 'Save'}
                 </button>
                 <span className="subtle">
@@ -1813,8 +1824,9 @@ function BlockedBookLinksSection() {
 // controls live on the Search page; this is just the on/off switch.
 // Per-run caps for the paced background jobs that don't have their own dedicated
 // Settings control. Mirrors the FullTextSearchSection load/save pattern.
+const JOB_LIMIT_DEFAULTS = { promoteManualBooks: 100, resolveWorks: 200, resolveIsbns: 200, retryIsbnMisses: 1000, assignAuthors: 1000, autoReplaceDamaged: 20, pruneAuthors: 5000, verifyArchiveDuplicates: 100, reviewUnapplicableScans: 500 }
+
 function JobLimitsSection() {
-    const fallback = { promoteManualBooks: 100, resolveWorks: 200, resolveIsbns: 200, retryIsbnMisses: 1000, assignAuthors: 1000, autoReplaceDamaged: 20, pruneAuthors: 5000, verifyArchiveDuplicates: 100, reviewUnapplicableScans: 500 }
     const [cfg, setCfg] = useState(null)
     const [saved, setSaved] = useState(null)
     const [busy, setBusy] = useState(false)
@@ -1825,8 +1837,8 @@ function JobLimitsSection() {
     useEffect(() => {
         fetch('/api/settings/job-limits')
             .then(r => r.ok ? r.json() : null)
-            .then(d => { setCfg(d ?? fallback); setSaved(d ?? fallback) })
-            .catch(() => { setCfg(fallback); setSaved(fallback) })
+            .then(d => { setCfg(d ?? JOB_LIMIT_DEFAULTS); setSaved(d ?? JOB_LIMIT_DEFAULTS) })
+            .catch(() => { setCfg(JOB_LIMIT_DEFAULTS); setSaved(JOB_LIMIT_DEFAULTS) })
     }, [])
 
     const patch = (p) => { setCfg(c => ({ ...c, ...p })); setDone(false) }
@@ -1838,7 +1850,7 @@ function JobLimitsSection() {
             const r = await fetch('/api/settings/job-limits', {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(Object.fromEntries(
-                    Object.keys(fallback).map(k => [k, Math.max(1, Number(cfg[k]) || fallback[k])]))),
+                    Object.keys(JOB_LIMIT_DEFAULTS).map(k => [k, Math.max(1, Number(cfg[k]) || JOB_LIMIT_DEFAULTS[k])]))),
             })
             if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(b.error || r.statusText) }
             const body = await r.json()
@@ -1873,7 +1885,7 @@ function JobLimitsSection() {
                     <span style={{ minWidth: '18rem' }}>{label}</span>
                     <input type="number" min="1" max="100000" style={{ width: '7rem' }}
                            disabled={cfg === null || busy}
-                           value={cfg?.[key] ?? fallback[key]}
+                           value={cfg?.[key] ?? JOB_LIMIT_DEFAULTS[key]}
                            onChange={e => patch({ [key]: e.target.value })} />
                     <span style={{ fontSize: '0.8em' }}>{hint}</span>
                 </label>
