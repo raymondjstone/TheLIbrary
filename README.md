@@ -1995,6 +1995,16 @@ Bulk catalogue data (OpenLibrary works, the OL author dump, disk-scan
 seed rebuilds it. `GET /api/backup/export` (add `?manifest=true` for the file
 list) returns the archive.
 
+**API keys in backups.** Set the `Backup__Passphrase` environment variable
+(`BACKUP_PASSPHRASE` with the supplied `docker-compose.yml`) and every stored
+credential is moved out of `app_settings.json` into `credentials.encrypted.json`
+(AES-256-GCM, key derived with PBKDF2). Restore decrypts it with the same variable.
+If the passphrase is missing or different, everything else is restored, the stored
+keys are left as they are, and a warning says so. The passphrase is deliberately
+not settable or readable through the app, so **keep a copy of it**. Without the
+variable, keys are exported in plain text. Older plain-text backups still restore.
+NZB site URL templates are never encrypted, so a key typed into one stays readable.
+
 **Restore** (also in the Backup section) uploads an archive back via
 `POST /api/backup/import` and **merges** it in by natural keys — authors by
 OpenLibrary key (or by name, but only when one side has no key: a backup author

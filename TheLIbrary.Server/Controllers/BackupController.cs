@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TheLibrary.Server.Data;
 using TheLibrary.Server.Data.Models;
+using TheLibrary.Server.Services;
 using TheLibrary.Server.Services.Sync;
 
 namespace TheLibrary.Server.Controllers;
@@ -20,7 +21,12 @@ namespace TheLibrary.Server.Controllers;
 public class BackupController : ControllerBase
 {
     private readonly LibraryDbContext _db;
-    public BackupController(LibraryDbContext db) { _db = db; }
+    private readonly string? _passphrase;
+    public BackupController(LibraryDbContext db, IConfiguration config)
+    {
+        _db = db;
+        _passphrase = config[BackupSecrets.ConfigKey];
+    }
 
     public const int BackupVersion = 1;
 
@@ -44,6 +50,14 @@ public class BackupController : ControllerBase
 
         var locations = await _db.LibraryLocations.AsNoTracking().ToListAsync(ct);
         var settings = await _db.AppSettings.AsNoTracking().ToListAsync(ct);
+        // With a passphrase configured, credentials leave only in encrypted form.
+        BackupSecrets.Sealed? sealedSecrets = null;
+        if (!string.IsNullOrWhiteSpace(_passphrase))
+        {
+            var secrets = settings.Where(s => AppSettingKeys.Credentials.Contains(s.Key)).ToDictionary(s => s.Key, s => s.Value);
+            settings.RemoveAll(s => secrets.ContainsKey(s.Key));
+            if (secrets.Count > 0) sealedSecrets = BackupSecrets.Encrypt(secrets, _passphrase);
+        }
         var blacklist = await _db.AuthorBlacklist.AsNoTracking().ToListAsync(ct);
         var ignored = await _db.IgnoredFolders.AsNoTracking().ToListAsync(ct);
         var nzb = await _db.NzbSites.AsNoTracking().ToListAsync(ct);
@@ -101,6 +115,7 @@ public class BackupController : ControllerBase
 
             await Write("meta.json", meta);
             await Write("app_settings.json", settings);
+            if (sealedSecrets is not null) await Write("credentials.encrypted.json", sealedSecrets);
             await Write("library_locations.json", locations);
             await Write("authors.json", authors);
             await Write("author_blacklist.json", blacklist);
@@ -170,6 +185,7 @@ public class BackupController : ControllerBase
         List<SettingRow> settings; List<LocationRow> locations; List<NzbRow> nzb;
         List<BlacklistRow> blacklist; List<IgnoredRow> ignored; List<AuthorRow> authors;
         List<SeriesRow> series; List<SeriesAuthorRow> seriesAuthors; List<BookRow> books; List<PhysicalRow> physical;
+        string? credentialWarning = null;
         try
         {
             using var zip = new ZipArchive(file.OpenReadStream(), ZipArchiveMode.Read);
@@ -185,6 +201,18 @@ public class BackupController : ControllerBase
             }
 
             settings = await Read<SettingRow>("app_settings.json");
+            if (zip.GetEntry("credentials.encrypted.json") is { } sealedEntry)
+            {
+                await using var s = sealedEntry.Open();
+                var box = await JsonSerializer.DeserializeAsync<BackupSecrets.Sealed>(s, opt, ct);
+                var secrets = box is null || string.IsNullOrWhiteSpace(_passphrase)
+                    ? null : BackupSecrets.TryDecrypt(box, _passphrase);
+                if (secrets is not null)
+                    settings.AddRange(secrets.Select(kv => new SettingRow(kv.Key, kv.Value)));
+                else
+                    credentialWarning = "The API keys in this backup were not restored: they are encrypted, and this server's "
+                        + "backup passphrase (Backup__Passphrase) is missing or different. Set the original one and restore again, or re-enter the keys.";
+            }
             locations = await Read<LocationRow>("library_locations.json");
             nzb = await Read<NzbRow>("nzb_sites.json");
             blacklist = await Read<BlacklistRow>("author_blacklist.json");
@@ -212,6 +240,7 @@ public class BackupController : ControllerBase
             // change tracker and get inserted a second time.
             Array.Clear(counts);
             warnings.Clear();
+            if (credentialWarning is not null) warnings.Add(credentialWarning);
             _db.ChangeTracker.Clear();
 
             await using var tx = await _db.Database.BeginTransactionAsync(ct);

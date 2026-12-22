@@ -187,6 +187,13 @@ public static class AppSettingKeys
     public const string LlmOpenAiAdminKey = "LlmOpenAiAdminKey";
     public const string LlmAnthropicAdminKey = "LlmAnthropicAdminKey";
 
+    // Every setting that holds a credential. Backups encrypt these; add new ones here.
+    public static readonly IReadOnlySet<string> Credentials = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        PushoverAppToken, PushoverUserKey, GoogleBooksApiKey, HardcoverApiToken, IsbndbApiKey,
+        NewznabApiKey, SabnzbdApiKey, LlmApiKey, LlmOpenAiAdminKey, LlmAnthropicAdminKey,
+    };
+
     // How many duplicate groups the "Content-verify & archive duplicates" job
     // checks per run. Text extraction is comparatively expensive, so it's capped.
     // Unset/invalid = DuplicateContentArchiveService.MaxPerRun.

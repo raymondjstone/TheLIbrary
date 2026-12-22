@@ -2186,7 +2186,9 @@ function BackupSection() {
                 Download a ZIP snapshot of your configuration, author watchlist, blacklist/ignore
                 rules, series structure, manual books, and per-book state (wanted / read / owned).
                 Bulk catalogue data (OpenLibrary works, the author dump, disk-scan rows) is excluded —
-                it's rebuilt by a sync. Keep this somewhere safe; a guarded restore is coming next.
+                it's rebuilt by a sync. API keys are included, encrypted when the server has a
+                {' '}<code>Backup__Passphrase</code> set and in plain text otherwise. Keep both somewhere safe:
+                encrypted keys can't be restored without the passphrase.
             </p>
             <label className="subtle" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.5rem' }}>
                 <input type="checkbox" checked={manifest} onChange={e => setManifest(e.target.checked)} />
@@ -2247,9 +2249,9 @@ function RestoreSection() {
                     {' '}{result.series} series, {result.settings} settings, {result.locations} locations,
                     {' '}{result.nzbSites} NZB sites, {result.blacklist} blacklist, {result.ignoredFolders} ignored,
                     {' '}{result.physical} physical rows.
-                    {result.warnings?.length ? ` ${result.warnings.length} warning(s).` : ''}
                 </p>
             )}
+            {result?.warnings?.map((w, i) => <p key={i} className="error" style={{ marginTop: '0.4rem' }}>{w}</p>)}
         </div>
     )
 }

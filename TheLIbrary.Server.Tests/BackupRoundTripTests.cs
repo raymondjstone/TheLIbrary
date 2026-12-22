@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TheLibrary.Server.Controllers;
@@ -78,6 +79,78 @@ public class BackupRoundTripTests
         Assert.Equal(2, restored.Priority);
         Assert.True(await db.Books.AnyAsync(b => b.AuthorId == restored.Id && b.Wanted));
         Assert.False(await db.Books.AnyAsync(b => b.AuthorId == other.Id));
+    }
+
+    private static async Task<(byte[] Zip, string Text)> ExportWithKeyAsync(string? passphrase)
+    {
+        using var factory = new LibraryApiFactory();
+        await SeedAsync(factory, db =>
+        {
+            foreach (var key in AppSettingKeys.Credentials)
+                db.AppSettings.Add(new AppSetting { Key = key, Value = "secret-" + key });
+            db.AppSettings.Add(new AppSetting { Key = AppSettingKeys.NewznabUrl, Value = "https://indexer.example" });
+        });
+        using var app = factory.WithWebHostBuilder(b => b.UseSetting("Backup:Passphrase", passphrase));
+        using var client = app.CreateClient();
+        var bytes = await client.GetByteArrayAsync("/api/backup/export");
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(bytes));
+        var text = "";
+        foreach (var e in zip.Entries)
+        {
+            using var r = new StreamReader(e.Open());
+            text += await r.ReadToEndAsync();
+        }
+        return (bytes, text);
+    }
+
+    private static async Task<(BackupController.ImportSummary Summary, Dictionary<string, string> Settings)> ImportAsync(
+        byte[] backup, string? passphrase)
+    {
+        using var factory = new LibraryApiFactory();
+        await SeedAsync(factory, db => db.AppSettings.Add(new AppSetting { Key = AppSettingKeys.LlmApiKey, Value = "existing" }));
+        using var app = factory.WithWebHostBuilder(b => b.UseSetting("Backup:Passphrase", passphrase));
+        using var client = app.CreateClient();
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(backup), "file", "backup.zip" } };
+        var response = await client.PostAsync("/api/backup/import", form);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+        return ((await response.Content.ReadFromJsonAsync<BackupController.ImportSummary>())!,
+            await db.AppSettings.AsNoTracking().ToDictionaryAsync(s => s.Key, s => s.Value));
+    }
+
+    [Fact]
+    public async Task Credentials_Are_Encrypted_And_Restore_With_The_Same_Passphrase()
+    {
+        var (zip, text) = await ExportWithKeyAsync("correct horse");
+        Assert.DoesNotContain("secret-", text);
+        Assert.Contains("https://indexer.example", text);
+
+        var (summary, settings) = await ImportAsync(zip, "correct horse");
+        Assert.Empty(summary.Warnings);
+        Assert.All(AppSettingKeys.Credentials, k => Assert.Equal("secret-" + k, settings[k]));
+    }
+
+    [Theory]
+    [InlineData("wrong")]
+    [InlineData("")]
+    public async Task Wrong_Or_Missing_Passphrase_Restores_The_Rest_And_Warns(string passphrase)
+    {
+        var (zip, _) = await ExportWithKeyAsync("correct horse");
+
+        var (summary, settings) = await ImportAsync(zip, passphrase);
+        Assert.Single(summary.Warnings);
+        Assert.Equal("https://indexer.example", settings[AppSettingKeys.NewznabUrl]);
+        Assert.Equal("existing", settings[AppSettingKeys.LlmApiKey]);
+    }
+
+    [Fact]
+    public async Task Without_A_Passphrase_Plain_Backups_Round_Trip()
+    {
+        var (zip, _) = await ExportWithKeyAsync("");
+        var (summary, settings) = await ImportAsync(zip, "set later");
+        Assert.Empty(summary.Warnings);
+        Assert.Equal("secret-LlmApiKey", settings[AppSettingKeys.LlmApiKey]);
     }
 
     private static async Task SeedAsync(LibraryApiFactory factory, Action<LibraryDbContext> seed)

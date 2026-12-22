@@ -10,5 +10,7 @@ services:
       Calibre__Root: "${CALIBRE_ROOT}"
       Calibre__EbookConvert: "${CALIBRE_EBOOK_CONVERT:-ebook-convert}"
       OpenLibrary__DumpCacheDir: "${OL_DUMP_CACHE_DIR:-}"
+      # Encrypts the API keys in backups. Keep a copy: they can't be restored without it.
+      Backup__Passphrase: "${BACKUP_PASSPHRASE:-}"
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "5043"
